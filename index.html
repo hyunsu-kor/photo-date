@@ -258,7 +258,7 @@ function bar(){
   const bad=items.filter(i=>i.best===false).length;$('dup').hidden=!bad&&!gone.length;$('dup').textContent=bad?`비슷한 사진 ${bad}장 빼기`:`뺀 사진 ${gone.length}장 되돌리기`;
   if(!out){$('go').textContent=opt.split==='one'?`${items.length}장에 날짜 넣기`:`종이 ${sheets.length}장으로 만들기`;$('msg').textContent=from&&!over?`${from}번째까지 보냈어요. 이어서 보내면 돼요`:miss?album()?`날짜 없는 ${miss}장은 빠졌어요 (한 장씩에서 입력)`:`날짜를 못 찾은 사진 ${miss}장은 직접 골라 주세요`:opt.split==='pair'&&!sheets.length?'서로 다른 달에 찍은 사진이 필요해요':''}
   else if(sent>=out.length){$('go').textContent='다시 저장하기';$('msg').textContent='다 됐어요'}
-  else $('go').textContent=canShare()?`${sent+1}~${Math.min(sent+10,out.length)}번째 사진 보내기`:`${out.length-sent}장 저장하기`;
+  else $('go').textContent=canShare()?out.length===1?'사진 보내기':`${[...new Set([sent+1,Math.min(sent+10,out.length)])].join('~')}번째 사진 보내기`:`${out.length-sent}장 저장하기`;
 }
 async function render(done=false,at=0){
   const my=++turn, live=()=>my===turn;
