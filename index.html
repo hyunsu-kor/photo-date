@@ -93,7 +93,14 @@ function tips(d){
 const memoOf=its=>its.find(i=>i.memo)?.memo??(its.some(i=>i.memo==='')?'':special(its[0].date));
 // 성장 모아보기: 달마다 한 장
 let title=null;
-const stage=d=>{if(!opt.birth)return`${d.slice(0,4)}. ${+d.slice(5,7)}`;const m=months(d);return m<0?'태어나기 전':m?`${m}개월`:'신생아'};
+// 기념사진은 며칠 일찍 찍기도 하니, 생일 전 7일까지는 다가오는 개월로 센다
+const grown=d=>months(d<opt.birth?d:new Date(Date.parse(d)+7*864e5).toISOString().slice(0,10));
+const off=d=>{ // 그 개월의 생일 날짜와 떨어진 정도. 31일생이면 짧은 달은 말일로 본다
+  if(!opt.birth||d<opt.birth)return 0;
+  const[y,b,c]=opt.birth.split('-').map(Number),m=grown(d);
+  return Math.abs(Date.parse(d)-Date.UTC(y,b-1+m,Math.min(c,new Date(Date.UTC(y,b+m,0)).getUTCDate())));
+};
+const stage=d=>{if(!opt.birth)return`${d.slice(0,4)}. ${+d.slice(5,7)}`;const m=grown(d);return m<0?'태어나기 전':m?`${m}개월`:'신생아'};
 const titleOf=its=>{const a=stage(its[0].date),b=stage(its.at(-1).date);return title??`우리 아기 ${a===b?a:`${a} ~ ${b}`}`};
 const keep=()=>{try{localStorage.photoDate=JSON.stringify(opt)}catch{}};
 
@@ -195,8 +202,8 @@ function group(){
   if(opt.split==='grow'){
     const by=new Map(), res=[];
     for(const i of items.filter(i=>i.date).sort((a,b)=>a.t<b.t?-1:a.t>b.t?1:0)){const k=stage(i.date);by.set(k,[...(by.get(k)||[]),i])}
-    const one=[...by.values()].map(g=>{for(const i of g)i.alts=g;return g.reduce((m,i)=>((i.pick||0)-(m.pick||0)||score(i)-score(m))>0?i:m)});
-    for(let n=Math.ceil(one.length/12);n;)res.push(one.splice(0,Math.ceil(one.length/n--)));
+    const one=[...by.values()].map(g=>{for(const i of g)i.alts=g;return g.reduce((m,i)=>((i.pick||0)-(m.pick||0)||off(m.date)-off(i.date)||score(i)-score(m))>0?i:m)});
+    for(let n=Math.ceil(one.length/6);n;)res.push(one.splice(0,Math.ceil(one.length/n--)));
     return res;
   }
   const days=new Map(), res=[];
