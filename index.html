@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>사진 날짜 넣기</title>
+<meta name="claude:search" content="사진을 여러 장 고르면 찍은 날짜를 읽어 예쁜 글씨로 한꺼번에 넣어 주는 휴대폰용 도구. 손글씨, 필름, 깔끔하게, 하얀 액자 네 가지 모양이 있고 엽서 크기로 저장한다. 날짜 스탬프, 포토 프린터용 사진 준비 도구.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><meta name="theme-color" content="#ffd9cf">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Nanum+Pen+Script&display=swap">
+<style>
+@font-face{font-family:DSEG;src:url(https://cdn.jsdelivr.net/npm/dseg@0.46.0/fonts/DSEG7-Classic/DSEG7Classic-Bold.woff2)}
+:root{color-scheme:light dark;--bg:light-dark(#ffd9cf,#3a2029);--ink:light-dark(#43202b,#ffe9e2);--card:light-dark(#fff,#52303b);--main:light-dark(#b8324f,#ff9aa8);--on:light-dark(#fff,#3a2029)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Gowun Dodum',sans-serif;overflow-x:clip}
+main{max-width:960px;margin:auto;padding:20px 16px 120px}
+h1{font:44px/1.05 'Nanum Pen Script',cursive;margin:0 0 14px}
+p{margin:10px 0}
+#sample{display:block;width:100%;max-width:520px;margin:auto;box-shadow:0 8px 24px #0003}
+.row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;margin:12px 0}
+button,.pick{font:inherit;min-height:46px;border:0;border-radius:12px;background:var(--card);color:var(--ink);cursor:pointer;white-space:nowrap;padding:0 4px}
+.row [aria-pressed=true],.pick,.go{background:var(--main);color:var(--on)}
+.pick{display:grid;place-items:center;font-size:18px;min-height:54px}
+.pick:focus-within,button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px;margin-top:18px;align-items:end}
+figure{margin:0;position:relative}
+figure canvas{display:block;width:100%;box-shadow:0 4px 12px #0003}
+figure div{margin-top:6px}
+figure button{position:absolute;top:4px;right:4px;width:44px;min-height:44px;opacity:.85}
+::-webkit-calendar-picker-indicator{margin:0}
+input[type=date]{font:16px sans-serif;width:100%;height:44px;text-align:center;border:0;border-radius:10px;background:var(--card);color:var(--ink);padding:0 6px}
+.none input{outline:2px solid var(--main)}
+#bar{position:fixed;inset:auto 0 0;background:var(--bg);padding:10px 16px 16px;box-shadow:0 -4px 16px #0002}
+#bar button{display:block;width:100%;max-width:928px;margin:auto;min-height:54px;font-size:18px}
+#msg{text-align:center;margin:0 0 8px}#msg:empty{display:none}
+</style></head><body>
+<main>
+<h1>사진 날짜 넣기</h1>
+<canvas id="sample" role="img" aria-label="날짜가 들어간 예시 그림"></canvas>
+<div class="row" id="styles" role="group" aria-label="날짜 모양"></div>
+<div class="row" id="places" role="group" aria-label="날짜 위치"></div>
+<label class="pick">사진 고르기<input type="file" id="files" accept="image/*" multiple></label>
+<p id="hint">사진은 이 폰 안에서만 처리돼요.</p>
+<div id="list"></div>
+</main>
+<div id="bar" hidden><p id="msg" role="status"></p><button class="go" id="go"></button></div>
+<script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i), RATIO=1.48; // SELPHY 엽서 148 x 100mm
+const STYLES={pen:'손글씨',film:'필름',clean:'깔끔하게',frame:'하얀 액자'}, PLACES={left:'왼쪽',center:'가운데',right:'오른쪽'};
+const FONT={pen:['"Nanum Pen Script"',.105],film:['DSEG',.042],clean:['"Gowun Dodum"',.062],frame:['"Nanum Pen Script"',.105]};
+let opt={style:'pen',place:'right'}, items=[], out=null, busy=false, sent=0, dl=null;
+try{const s=JSON.parse(localStorage.photoDate||'{}');if(STYLES[s.style])opt.style=s.style;if(PLACES[s.place])opt.place=s.place}catch{}
+
+const label=(d,s)=>{const[y,m,n]=d.split('-');return s==='film'?`${y} ${m} ${n}`:s==='clean'?`${y}. ${m}. ${n}`:`${y}년 ${+m}월 ${+n}일`};
+
+function draw(cv,img,date,long){
+  const iw=img.naturalWidth||img.width, ih=img.naturalHeight||img.height, wide=iw>=ih;
+  const S=Math.round(long/RATIO), W=cv.width=wide?long:S, H=cv.height=wide?S:long, c=cv.getContext('2d');
+  c.fillStyle='#fff';c.fillRect(0,0,W,H);c.imageSmoothingQuality='high';
+  const frame=opt.style==='frame', m=S*.065, band=S*.19;
+  if(frame){ // 자르지 않고 전체를 넣는다
+    const aw=W-2*m, ah=H-m-band, k=Math.min(aw/iw,ah/ih), w=iw*k, h=ih*k;
+    c.drawImage(img,(W-w)/2,m+(ah-h)/2,w,h);
+  }else{
+    const k=Math.max(W/iw,H/ih);
+    c.drawImage(img,(W-iw*k)/2,(H-ih*k)/2,iw*k,ih*k);
+  }
+  if(!date)return;
+  const[f,z]=FONT[opt.style], px=S*z, x={left:S*.08,center:W/2,right:W-S*.08}[opt.place];
+  c.font=`${px}px ${f}`;c.textAlign=opt.place;c.textBaseline='alphabetic';
+  if(frame)c.fillStyle='#4a3a3a';
+  else if(opt.style==='film'){c.fillStyle='#ffa03c';c.shadowColor='#ff5a00';c.shadowBlur=px*.45}
+  else{c.fillStyle='#fff';c.shadowColor='rgba(0,0,0,.6)';c.shadowBlur=px*.3;c.shadowOffsetY=px*.04}
+  for(let n=frame?1:2;n--;)c.fillText(label(date,opt.style),x,frame?H-band*.36:H-S*.085); // 두 번 그려 그림자를 진하게
+  c.shadowColor='transparent';
+}
+
+// 예시 그림: 창가의 모빌
+const scene=document.createElement('canvas');
+{scene.width=1200;scene.height=811;const c=scene.getContext('2d'),g=c.createLinearGradient(0,0,0,811);
+g.addColorStop(0,'#7fb4cf');g.addColorStop(.7,'#f3b79b');g.addColorStop(1,'#c97b72');c.fillStyle=g;c.fillRect(0,0,1200,811);
+const o=(x,y,r,f)=>{c.fillStyle=f;c.beginPath();c.arc(x,y,r,0,7);c.fill()};
+c.strokeStyle='#fff';c.lineWidth=5;c.lineCap='round';
+c.beginPath();c.moveTo(600,0);c.lineTo(600,120);c.moveTo(270,175);c.quadraticCurveTo(600,65,930,175);c.stroke();
+for(const[x,a,y]of[[270,175,330],[490,128,430],[710,128,350],[930,175,440]]){c.beginPath();c.moveTo(x,a);c.lineTo(x,y);c.stroke()}
+o(270,380,60,'#ffe08a');o(297,362,50,'#94b6c4');
+for(const[x,y,r]of[[450,470,38],[495,448,50],[540,474,36]])o(x,y,r,'#fff');
+c.fillStyle='#ff7f7f';c.beginPath();for(let i=0;i<10;i++){const r=i%2?28:64,a=i*Math.PI/5-Math.PI/2;c.lineTo(710+r*Math.cos(a),405+r*Math.sin(a))}c.fill();
+o(930,500,62,'#c98f6b');o(885,452,25,'#c98f6b');o(975,452,25,'#c98f6b');o(930,520,28,'#f3d9c4');o(908,488,7,'#432');o(952,488,7,'#432');o(930,510,9,'#432');
+c.fillStyle='#fff6ee';c.beginPath();c.moveTo(0,650);c.bezierCurveTo(350,570,800,690,1200,610);c.lineTo(1200,811);c.lineTo(0,811);c.fill();
+c.fillStyle='#b98a86';c.fillRect(0,690,1200,121)}
+const n=new Date(), today=[n.getFullYear(),n.getMonth()+1,n.getDate()].map(v=>String(v).padStart(2,'0')).join('-');
+
+function segs(id,map,key){$(id).innerHTML=Object.entries(map).map(([k,v])=>`<button data-k="${k}" aria-pressed="${opt[key]===k}">${v}</button>`).join('');
+  $(id).onclick=e=>{const k=e.target.dataset.k;if(!k||busy)return;opt[key]=k;try{localStorage.photoDate=JSON.stringify(opt)}catch{}
+    for(const b of $(id).children)b.setAttribute('aria-pressed',b.dataset.k===k);render()}}
+
+// 웹폰트는 쓸 글자를 알려줘야 내려받는다
+const fonts=()=>Promise.all(['pen','film','clean'].map(s=>document.fonts.load(`40px ${FONT[s][0]}`,'0123456789년월일. ').catch(()=>{})));
+
+function bar(){
+  $('bar').hidden=!items.length;const miss=items.filter(i=>!i.date).length;
+  $('go').disabled=busy;
+  if(busy)return;
+  if(!out){$('go').textContent=`${items.length}장에 날짜 넣기`;$('msg').textContent=miss?`날짜를 못 찾은 사진 ${miss}장은 직접 골라 주세요`:''}
+  else if(sent>=out.length){$('go').textContent='다시 저장하기';$('msg').textContent='다 됐어요'}
+  else $('go').textContent=canShare()?`${sent+1}~${Math.min(sent+10,out.length)}번째 사진 보내기`:`${out.length-sent}장 저장하기`;
+}
+async function render(){
+  out=null;sent=0;await fonts();
+  draw($('sample'),scene,today,1200);$('sample').hidden=items.length>0;
+  for(const i of items)draw(i.cv,i.small,i.date,700);
+  bar();
+}
+const load=async f=>{const u=URL.createObjectURL(f),im=new Image();im.src=u;try{await im.decode();return im}finally{URL.revokeObjectURL(u)}};
+async function shotDate(f){
+  let s='';
+  try{const t=await exifr.parse(f,{reviveValues:false});s=String(t?.DateTimeOriginal||t?.CreateDate||'')}catch{}
+  // 카톡 파일 이름의 날짜는 찍은 날이 아니라 받은 날이라 쓰지 않는다
+  if(!/^\d{4}/.test(s)&&!/kakao/i.test(f.name))s=(f.name.match(/(?:^|\D)(20\d{6})(?=\D)/)||[])[1]||'';
+  const m=s.match(/^(\d{4})\D?(\d\d)\D?(\d\d)/);
+  return m&&+m[1]>1970&&+m[2]>=1&&+m[2]<=12&&+m[3]>=1&&+m[3]<=31?`${m[1]}-${m[2]}-${m[3]}`:'';
+}
+function card(i){
+  const el=document.createElement('figure');el.className=i.date?'':'none';
+  el.innerHTML='<div><input type="date" aria-label="찍은 날짜"><button aria-label="이 사진 빼기">✕</button></div>';
+  el.prepend(i.cv);const d=el.querySelector('input');d.value=i.date;
+  d.onchange=()=>{if(busy){d.value=i.date;return}i.date=d.value;el.className=i.date?'':'none';render()};
+  el.querySelector('button').onclick=()=>{if(busy)return;items=items.filter(x=>x!==i);el.remove();render()};
+  $('list').append(el);
+}
+async function add(fs){
+  if(!fs.length||busy)return;
+  busy=true;let bad=0;$('bar').hidden=false;$('go').disabled=true;
+  for(const[k,f]of fs.entries()){
+    $('msg').textContent=`사진 여는 중 ${k+1}/${fs.length}`;
+    try{const im=await load(f),s=document.createElement('canvas'),r=Math.min(1,900/Math.max(im.naturalWidth,im.naturalHeight));
+      s.width=im.naturalWidth*r;s.height=im.naturalHeight*r;s.getContext('2d').drawImage(im,0,0,s.width,s.height);
+      const i={f,small:s,date:await shotDate(f),cv:document.createElement('canvas')};items.push(i);card(i);
+    }catch{bad++}
+  }
+  busy=false;$('hint').textContent=bad?`${bad}장은 열지 못했어요. JPG 사진으로 골라 주세요.`:'날짜를 누르면 고칠 수 있어요.';
+  render();
+}
+$('files').onchange=e=>{const fs=[...e.target.files];e.target.value='';add(fs)};
+// 갤러리에서 공유로 넘어온 사진
+async function takeShared(){
+  if(location.hash!=='#shared')return;
+  history.replaceState(null,'','./');
+  const c=await caches.open('shared'),fs=[];
+  for(const k of await c.keys()){const x=await c.match(k);fs.push(new File([await x.blob()],decodeURIComponent(x.headers.get('x-name')||''),{type:x.headers.get('content-type')}))}
+  await caches.delete('shared');add(fs);
+}
+const canShare=()=>{try{return !dl&&self===top&&navigator.canShare?.({files:[out[0]]})}catch{return false}};
+$('go').onclick=async()=>{
+  if(busy)return;
+  busy=true;$('go').disabled=true;
+  try{
+    if(!out){
+      const done=[],cv=document.createElement('canvas');
+      await fonts();
+      for(const[k,i]of items.entries()){
+        $('msg').textContent=`날짜 넣는 중 ${k+1}/${items.length}`;
+        draw(cv,await load(i.f),i.date,2400);
+        const b=await new Promise(r=>cv.toBlob(r,'image/jpeg',.94));
+        if(!b)throw Error('blob');
+        done.push(new File([b],`photo_${i.date||'nodate'}_${String(k+1).padStart(2,'0')}.jpg`,{type:'image/jpeg'}));
+      }
+      out=done;sent=0;$('msg').textContent='완성됐어요';
+    }else{
+      if(sent>=out.length)sent=0;
+      if(canShare()){const part=out.slice(sent,sent+10);await navigator.share({files:part});sent+=part.length} // 크롬은 한 번에 10장까지
+      else while(sent<out.length){
+        const f=out[sent];$('msg').textContent=`저장 중 ${sent+1}/${out.length}`;
+        if(dl)await dl.save({filename:f.name,data:f});
+        else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);await new Promise(r=>setTimeout(r,400))}
+        sent++;
+      }
+    }
+  }catch{$('msg').textContent=out?'멈췄어요. 다시 누르면 이어서 해요.':'사진을 만들지 못했어요. 장수를 줄여 다시 해 주세요.'}
+  busy=false;bar();
+};
+segs('styles',STYLES,'style');segs('places',PLACES,'place');render();
+if(location.protocol!=='file:'&&'serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+takeShared().catch(()=>{$('hint').textContent='공유한 사진을 받지 못했어요. 사진 고르기로 골라 주세요.'});
+window.claude?.use?.('downloads').then(d=>{dl=d;bar()}).catch(()=>{});
+}
+</script></body></html>
