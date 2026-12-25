@@ -45,11 +45,16 @@ dialog::backdrop{background:#000a}
 #edit{touch-action:pan-y}
 #big{display:block;margin:auto;max-width:100%;max-height:max(45dvh,100dvh - 310px);touch-action:none;cursor:grab}
 #edit:has(#shapes[hidden]) #big{max-height:max(45dvh,100dvh - 260px)}
+#edit:has(#tray:not([hidden])) #big{max-height:max(40dvh,100dvh - 400px)}
 #edit .row{margin:8px 0 0}
 #edit .row button{min-height:44px}
 #zoomrow{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;min-height:40px}
 #zoom{width:100%;height:40px;margin:0;accent-color:var(--main)}
-#shapes{gap:4px}#shapes svg{display:block;margin:auto;max-width:100%;fill:currentColor}
+#shapes{gap:4px;grid-auto-columns:minmax(40px,1fr);overflow-x:auto;touch-action:pan-x;scrollbar-width:none}#shapes svg{display:block;margin:auto;fill:currentColor}
+#tray{display:grid;grid-auto-flow:column;grid-template-rows:52px 52px;grid-auto-columns:52px;gap:6px;margin-top:8px;overflow-x:auto;touch-action:pan-x;scrollbar-width:none}
+#tray button{padding:4px;min-height:0}#tray [aria-pressed=true]{box-shadow:inset 0 0 0 3px var(--main)}
+#tray svg{display:block;width:100%;height:100%;overflow:visible}
+#grounds button{border:3px solid var(--card)}#grounds [aria-pressed=true]{border-color:var(--main)}
 #swap:disabled{opacity:.5}
 .memo{margin-top:4px}.memo::placeholder{color:var(--ink);opacity:.65}
 .none input[type=date]{outline:2px solid var(--main)}
@@ -65,6 +70,7 @@ dialog::backdrop{background:#000a}
 <div class="row" id="sizes" role="group" aria-label="글씨 크기"></div>
 <div class="row" id="papers" role="group" aria-label="용지 크기"></div>
 <div class="row" id="splits" role="group" aria-label="사진 나누기"></div>
+<div class="row" id="extras" role="group" aria-label="꾸미기"><button data-k="fancy"></button><button data-k="stick"></button></div>
 <label id="birthrow">아기 생일<input type="date" id="birth"></label>
 <label class="pick">사진 고르기<input type="file" id="files" accept="image/*" multiple></label>
 <p id="hint">사진은 이 폰 안에서만 처리돼요.</p>
@@ -74,11 +80,15 @@ dialog::backdrop{background:#000a}
 </main>
 <div id="bar" hidden><p id="msg" role="status"></p><button class="go" id="go"></button></div>
 <dialog id="edit" aria-label="사진과 칸 맞추기"><canvas id="big"></canvas><p id="tip"></p>
-<label id="zoomrow">사진 크기<input type="range" id="zoom" max="3" step="any"></label>
+<label id="zoomrow"><span id="zoomname"></span><input type="range" id="zoom" max="3" step="any"></label>
 <div class="row" id="shapes" role="group" aria-label="칸 모양"></div>
+<div class="row" id="grounds" role="group" aria-label="바탕색"></div>
+<div id="tray" role="group" aria-label="스티커"></div>
+<div class="row" id="autos"><button id="reroll">알아서 다시</button><button id="peel">모두 떼기</button></div>
 <div class="row" id="counts" role="group" aria-label="종이 한 장에 넣을 사진 수"></div>
 <div class="row"><button id="swap"></button><button class="go" id="done">다 맞췄어요</button></div></dialog>
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js" integrity="sha384-KRanV2NRwHPanp7iM6nlLQC5jPCTscSYMko30dLJHzNXJaUNtcucWv+SOi3jV3PE" crossorigin="anonymous"></script>
+<script src="stickers.js"></script>
 <script>
 {
 const $=i=>document.getElementById(i);
@@ -88,12 +98,12 @@ const SPLITS={one:'한 장씩',auto:'알아서 나누기',grow:'성장 모아보
 const STYLES={pen:'손글씨',film:'필름',clean:'깔끔하게',frame:'하얀 액자'}, PLACES={auto:'알아서',left:'왼쪽',center:'가운데',right:'오른쪽'};
 const SIZES={s:'글씨 작게',m:'보통',l:'크게'}, SCALE={s:.8,m:1,l:1.25};
 const FONT={pen:['"Nanum Pen Script"',.105],film:['DSEG',.042],clean:['"Gowun Dodum"',.062],frame:['"Nanum Pen Script"',.105]};
-let opt={style:'pen',place:'auto',size:'m',paper:'post',split:'one',birth:''}, items=[], sheets=[], turn=0, out=null, busy=false, sent=0, dl=null;
+let opt={style:'pen',place:'auto',size:'m',paper:'post',split:'one',birth:'',fancy:true,stick:true}, items=[], sheets=[], turn=0, out=null, busy=false, sent=0, dl=null;
 let over=false; // 다 저장한 작업인지. 한 장씩 뽑을 때는 다음 사진부터 새로 시작한다
 let from=0; // 10장씩 보내다 화면이 닫혔을 때 이어서 보낼 자리
 const stale=()=>{out=null;sent=from=0;over=false};
 const lock=v=>{busy=v;$('files').disabled=v}; // 바쁠 때 고른 사진이 말없이 버려지지 않게
-try{const s=JSON.parse(localStorage.photoDate||'{}');if(STYLES[s.style])opt.style=s.style;if(PLACES[s.place])opt.place=s.place;if(SIZES[s.size])opt.size=s.size;if(PAPERS[s.paper])opt.paper=s.paper;if(SPLITS[s.split])opt.split=s.split;if(/^\d{4}-\d\d-\d\d$/.test(s.birth))opt.birth=s.birth}catch{}
+try{const s=JSON.parse(localStorage.photoDate||'{}');if(STYLES[s.style])opt.style=s.style;if(PLACES[s.place])opt.place=s.place;if(SIZES[s.size])opt.size=s.size;if(PAPERS[s.paper])opt.paper=s.paper;if(SPLITS[s.split])opt.split=s.split;for(const k of['fancy','stick'])if(typeof s[k]==='boolean')opt[k]=s[k];if(/^\d{4}-\d\d-\d\d$/.test(s.birth))opt.birth=s.birth}catch{}
 // 기념일이면 한마디를 미리 넣어 준다. 직접 지우면('') 다시 넣지 않는다
 const dayNo=d=>opt.birth&&d?Math.round((Date.parse(d)-Date.parse(opt.birth))/864e5)+1:0;
 const months=d=>{const[y,m,n]=d.split('-').map(Number),[a,b,c]=opt.birth.split('-').map(Number);return(y-a)*12+m-b-(n<c?1:0)};
@@ -134,10 +144,14 @@ const T=1/3, CELLS={1:[[[0,0,1,1]]],
   3:[[[0,0,T,1],[T,0,T,1],[2*T,0,T,1]],[[0,0,1,T],[0,T,1,T],[0,2*T,1,T]],[[0,0,.6,1],[.6,0,.4,.5],[.6,.5,.4,.5]],[[0,0,1,.6],[0,.6,.5,.4],[.5,.6,.5,.4]]],
   4:[[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]],[[0,0,.65,1],[.65,0,.35,T],[.65,T,.35,T],[.65,2*T,.35,T]],[[0,0,1,.65],[0,.65,T,.35],[T,.65,T,.35],[2*T,.65,T,.35]]]};
 const perms=a=>a.length<2?[a]:a.flatMap((x,i)=>perms(a.filter((_,j)=>j!==i)).map(p=>[x,...p]));
-const framed=()=>opt.style==='frame'||album();
-function area(wide,S){ // 사진이 놓이는 자리
-  const L=S*RATIO[opt.paper], W=wide?L:S, H=wide?S:L, m=S*.065, band=S*.19*Math.max(1,SCALE[opt.size]);
-  return framed()?{W,H,band,x:m,y:m,w:W-2*m,h:H-m-band}:{W,H,band,x:0,y:0,w:W,h:H};
+const framed=p=>!p.free&&(opt.style==='frame'||album());
+// 셀피는 테두리 없이 뽑을 때 그림을 용지보다 크게 찍고 넘치는 가장자리를 잘라 낸다. 그만큼 바깥까지 그려야 화면에 보인 대로 나온다
+// [그림 ÷ 용지] 짧은 쪽, 긴 쪽 (300dpi, 셀피 드라이버 값). 실제 출력에서 더 잘리면 이 값을 키운다
+const BLEED={post:[1248/1181,1872/1748],l:[1152/1051,1472/1406],card:[668/638,1088/1016]};
+function area(p,S){ // 사진이 놓이는 자리. ex·ey는 잘려 나가는 폭
+  const L=S*RATIO[opt.paper], W=p.wide?L:S, H=p.wide?S:L, m=S*.065, band=S*.19*Math.max(1,SCALE[opt.size]), [s,l]=BLEED[opt.paper], cx=S*(s-1)/2, cy=L*(l-1)/2;
+  const all={W,H,band,ex:p.wide?cy:cx,ey:p.wide?cx:cy};
+  return framed(p)?{...all,x:m,y:m,w:W-2*m,h:H-m-band}:{...all,x:0,y:0,w:W,h:H};
 }
 const clamp=v=>Math.min(1,Math.max(0,v));
 // 사진에서 vx·vy 비율만큼만 보일 때 어디를 보여줄지: 손으로 맞춘 자리 → 얼굴 → 가운데(위를 조금 더)
@@ -148,12 +162,39 @@ function faceCut(i,vx,vy){ // 얼굴이 잘려 나가는 비율. 손으로 옮�
   const[a,b,c,d]=i.face,[fx,fy]=pos({face:i.face},vx,vy),l=(1-vx)*fx,u=(1-vy)*fy;
   return 1-Math.max(0,Math.min(c,l+vx)-Math.max(a,l))*Math.max(0,Math.min(d,u+vy)-Math.max(b,u))/((c-a)*(d-b));
 }
+// 스크랩북 배치: 사진과 글 자리를 마음대로 나눠 놓아 보고, 사진이 덜 잘리고 크기가 고른 것을 고른다
+const dice=n=>()=>{n=n+0x6D2B79F5|0;let t=Math.imul(n^n>>>15,1|n);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/2**32}; // 늘 같은 순서로 나오는 난수
+const KINDS=[{edge:.02,foot:.07,tilt:1},{edge:.014,foot:.014,tilt:0,round:.05},{edge:.017,foot:.017,tilt:1.3,tape:1},{edge:0,foot:0,tilt:0,round:.035}]; // 폴라로이드, 둥근 사진, 테이프, 테두리 없이
+function scraps(its){
+  const n=its.length, rnd=dice(its.reduce((t,i)=>t*31+i.no|0,n)), R=RATIO[opt.paper], grow=album(), even=grow?.8:.55, res=[];
+  KINDS.forEach((kind,no)=>{
+    let best=null;
+    for(let t=n>4?700:n>1?300:20;t--;){
+      const wide=rnd()<.5, W=wide?R:1, H=wide?1:R, m=.055, w0=W-2*m, h0=H-2*m, at=rnd()<.6?n:rnd()*(n+1)|0; // at: 글이 몇 번째 자리인지
+      const asp=its.map(i=>Math.min(1.45,Math.max(.7,i.w/i.h))*(no?1:.88));asp.splice(at,0,2+rnd()*2.4);
+      const tree=(a,b)=>{if(a===b)return{k:a,q:asp[a]};const m=a+(rnd()*(b-a)|0),l=tree(a,m),r=tree(m+1,b),row=rnd()<.5;return{l,r,row,q:row?l.q+r.q:1/(1/l.q+1/r.q)}};
+      const out=[], put=(t,x,y,w,h)=>{if(!t.l)out[t.k]=[x,y,w,h];else if(t.row){const a=w*t.l.q/t.q;put(t.l,x,y,a,h);put(t.r,x+a,y,w-a,h)}else{const a=h*t.q/t.l.q;put(t.l,x,y,w,a);put(t.r,x,y+a,w,h-a)}};
+      const root=tree(0,n);put(root,m,m,w0,h0);
+      const text=out.splice(at,1)[0], ar=out.map(o=>o[2]*o[3]), q=text[2]/text[3], mean=ar.reduce((a,b)=>a+b)/n;
+      const far=p=>p.wide!==wide?1:p.cells.reduce((t,c,k)=>t+Math.hypot(c[0]+c[2]/2-(out[k][0]+out[k][2]/2)/W,c[1]+c[3]/2-(out[k][1]+out[k][3]/2)/H),0)/n;
+      const loss=3*Math.abs(Math.log(w0/h0/root.q))+(grow?6:3)*Math.max(0,even-Math.min(...ar)/mean)+6*Math.abs(text[2]*text[3]/(W*H)-.12)+Math.max(0,1.7-q)+.3*Math.max(0,q-5)+4*Math.max(0,(grow?.75:.5)-text[2])+res.filter(p=>far(p)<.12).length*.5;
+      if(best&&loss>=best.loss)continue;
+      const g=.011+kind.edge, f=.011+kind.foot, u=v=>Math.round(v*1e4)/1e4;
+      best={loss,wide,its,free:{kind:no,text:[u((text[0]+.015)/W),u((text[1]+.015)/H),u((text[2]-.03)/W),u((text[3]-.03)/H)]},
+        cells:out.map(([x,y,w,h],k)=>[u((x+g)/W),u((y+g)/H),u((w-2*g)/W),u((h-g-f)/H),u(kind.tilt*((k+no)%2?-1:1)*(1+2*rnd())*Math.min(1.2,.5/Math.max(w,h)))])};
+    }
+    res.push(best);
+  });
+  return res;
+}
+// 예쁜 배치를 켜면 스크랩북 배치부터. 사진이 한 장뿐이면 꽉 채운 것부터
+const plans=its=>opt.fancy&&its.length>1?[...scraps(its),...grids(its)]:[...grids(its),...scraps(its)];
 // 얼굴이 안 잘리고 사진이 덜 잘리는 배치부터 차례로
-function plans(its){
-  if(album()){ // 나이 순서는 그대로 두고 줄 수만 바꿔 본다
+function grids(its){
+  if(album()||its.length>4){ // 나이 순서는 그대로 두고 줄 수만 바꿔 본다
     const all=[];
     for(const wide of[true,false])for(let R=1;R<=Math.min(4,its.length);R++){
-      const a=area(wide,1),cells=[];
+      const a=area({wide},1),cells=[];
       for(let y=0,left=its.length;y<R;y++){const c=Math.ceil(left/(R-y));left-=c;for(let x=0;x<c;x++)cells.push([x/c,y/R,1/c,1/R])}
       all.push({wide,cells,its,loss:its.reduce((t,i,k)=>{const q=i.w/i.h/(cells[k][2]*a.w/(cells[k][3]*a.h));return t+1-Math.min(q,1/q)+3*faceCut(i,Math.min(1,1/q),Math.min(1,q))},0)});
     }
@@ -161,7 +202,7 @@ function plans(its){
   }
   if(its.length===1)return[{wide:its[0].w>=its[0].h,cells:CELLS[1][0],its}];
   const all=[];
-  for(const wide of[true,false]){const a=area(wide,1);
+  for(const wide of[true,false]){const a=area({wide},1);
     for(const cells of CELLS[its.length]){let best=null;
       for(const p of perms(its)){
         const loss=p.reduce((t,i,k)=>{const q=i.w/i.h/(cells[k][2]*a.w/(cells[k][3]*a.h));return t+1-Math.min(q,1/q)+3*faceCut(i,Math.min(1,1/q),Math.min(1,q))},0);
@@ -172,40 +213,123 @@ function plans(its){
 }
 const gapOf=(plan,S)=>plan.its.length>1?S*.012:0;
 function rect(plan,k,a,gap){ // k번째 칸의 실제 자리
+  if(plan.free){const[x,y,w,h]=plan.cells[k];return[x*a.W,y*a.H,w*a.W,h*a.H]}
   const[x,y,w,h]=plan.cells[k], x2=x+w, y2=y+h, l=a.x+x*a.w+(x>0?gap:0), u=a.y+y*a.h+(y>0?gap:0);
   return[l,u,a.x+x2*a.w-(x2<.999?gap:0)-l,a.y+y2*a.h-(y2<.999?gap:0)-u];
 }
+// 기울인 칸에서는 종이 위의 점을 칸에 맞춰 돌려서 본다 (s=1이면 거꾸로 칸에서 종이로)
+function swing([l,u,w,h],deg,x,y,s=-1){const q=s*(deg||0)*Math.PI/180,C=Math.cos(q),N=Math.sin(q),X=l+w/2,Y=u+h/2;return[X+(x-X)*C-(y-Y)*N,Y+(x-X)*N+(y-Y)*C]}
 // 사진이 칸에 놓이는 모양. 크기 1은 칸을 꽉 채운 것이고, 사진이 다 보일 때까지 줄일 수 있다
 const MAX=3;
 function seat(plan,k,a,gap,iw=plan.its[k].w,ih=plan.its[k].h){
-  const i=plan.its[k],[l,u,w,h]=rect(plan,k,a,gap),p=w/iw,q=h/ih,full=Math.max(p,q),least=Math.min(p,q)/full;
-  const size=Math.min(MAX,Math.max(least,i.size?.[opt.split]??(framed()&&plan.its.length===1?0:1))), z=full*size; // 액자에 한 장이면 자르지 않는다
-  const vw=Math.min(w,iw*z), vh=Math.min(h,ih*z), sw=vw/z, sh=vh/z, [fx,fy]=pos(i,sw/iw,sh/ih);
-  return{size,least,z,x:l+(w-vw)/2,y:u+(h-vh)/2,w:vw,h:vh,X:(iw-sw)*fx,Y:(ih-sh)*fy,sw,sh,rx:iw-sw,ry:ih-sh};
+  const i=plan.its[k], [l,u,w,h]=rect(plan,k,a,gap), [cx,cy,cw,ch]=plan.cells[k], edge=!plan.free&&!a.x; // 종이 끝에 닿은 칸은 잘려 나갈 데까지 넓힌다
+  const ex=edge?a.ex+1:0, ey=edge?a.ey+1:0, L=l-(cx<.001?ex:0), U=u-(cy<.001?ey:0), W=l+w+(cx+cw>.999?ex:0)-L, H=u+h+(cy+ch>.999?ey:0)-U;
+  const full=Math.max(W/iw,H/ih), least=Math.min(w/iw,h/ih)/full, size=Math.min(MAX,Math.max(least,i.size?.[opt.split]??(framed(plan)&&plan.its.length===1?0:1))), z=full*size; // 액자에 한 장이면 자르지 않는다
+  const vw=Math.min(W,iw*z), vh=Math.min(H,ih*z), sw=vw/z, sh=vh/z, [fx,fy]=pos(i,sw/iw,sh/ih);
+  return{size,least,z,x:Math.max(L,Math.min(L+W-vw,l+(w-vw)/2)),y:Math.max(U,Math.min(U+H-vh,u+(h-vh)/2)),w:vw,h:vh,X:(iw-sw)*fx,Y:(ih-sh)*fy,sw,sh,rx:iw-sw,ry:ih-sh};
 }
-async function draw(cv,plan,date,long,get,live=()=>true){
-  const S=Math.round(long/RATIO[opt.paper]), a=area(plan.wide,S), {W,H,band}=a, o={...opt}, grow=album(), frame=framed(), gap=gapOf(plan,S);
-  const t=document.createElement('canvas'), c=t.getContext('2d');t.width=W;t.height=H;
-  c.fillStyle='#fff';c.fillRect(0,0,W,H);c.imageSmoothingQuality='high';
-  const heads=[], seats=[], real=plan.its[0].f, memo=grow?real?titleOf(plan.its):o.split==='pair'?'이만큼 자랐어요':'우리 아기 성장 기록':memoOf(plan.its), tags=[];
+// 바탕: 0은 사진 색에서 뽑는다
+const GROUNDS=[null,'#fdf1dc','#ffe1e5','#dcedf9','#dff1e2','#ebe4f7','#ffffff'];
+function hue(i){ // 사진 가장자리의 색조. 가운데는 거의 얼굴빛이라 뺀다
+  if(i.hue!=null||!i.small)return i.hue??30;
+  const t=document.createElement('canvas');t.width=t.height=12;const c=t.getContext('2d',{willReadFrequently:true});c.drawImage(i.small,0,0,12,12);const p=c.getImageData(0,0,12,12).data;let x=0,y=0;
+  for(let k=0;k<144;k++){const m=k%12,n=k/12|0;if(m>1&&m<10&&n>1&&n<10)continue;const[r,g,b]=p.slice(k*4,k*4+3);x+=r-(g+b)/2;y+=(g-b)*.866}
+  return i.hue=Math.hypot(x,y)<80*5?30:Math.round(Math.atan2(y,x)*180/Math.PI+360)%360; // 색이 거의 없으면 크림색
+}
+function ground(c,plan,bg,a,S){
+  const h=Math.round(hue(plan.its[0])), {W,H,ex,ey}=a, kind=plan.free.kind;
+  c.fillStyle=GROUNDS[bg]||`hsl(${h} 62% 91%)`;c.fillRect(-ex,-ey,W+2*ex,H+2*ey);
+  c.fillStyle=c.strokeStyle=bg===6?'rgba(120,100,90,.1)':'rgba(255,255,255,.65)';const q=S*.075;
+  if(kind===0||kind===3)for(let y=-ey,n=0;y<H+ey;y+=q,n++)for(let x=-ex+(n%2?q/2:0);x<W+ex;x+=q){c.beginPath();c.arc(x,y,S*(kind?.005:.009),0,7);c.fill()}
+  else if(kind===1)for(let x=-ex;x<W+ex;x+=q)c.fillRect(x,-ey,q/2,H+2*ey);
+  else{c.lineWidth=S*.004;c.beginPath();for(let x=-ex;x<W+ex;x+=q*.8){c.moveTo(x,-ey);c.lineTo(x,H+ey)}for(let y=-ey;y<H+ey;y+=q*.8){c.moveTo(-ex,y);c.lineTo(W+ex,y)}c.stroke()}
+}
+function tilt(c,[l,u,w,h],deg){c.translate(l+w/2,u+h/2);c.rotate((deg||0)*Math.PI/180);c.translate(-l-w/2,-u-h/2)}
+function mount(c,kind,[l,u,w,h],S){ // 사진 종이를 깔고, 그 안에만 사진이 그려지게 한다
+  const b=kind.edge*S, f=kind.foot*S, q=(kind.round||.006)*S;
+  c.shadowColor='rgba(90,60,50,.32)';c.shadowBlur=S*.022;c.shadowOffsetY=S*.007;c.fillStyle='#fff';c.beginPath();c.roundRect(l-b,u-b,w+2*b,h+b+f,q+(kind.round?b:0));c.fill();
+  c.shadowColor='transparent';c.beginPath();c.roundRect(l,u,w,h,kind.round?q:0);c.clip();
+}
+function tape(c,[l,u,w],S,k){
+  c.translate(l+w/2,u-S*.012);c.rotate((k%2?4:-5)*Math.PI/180);const w2=S*.1,h2=S*.024;
+  c.fillStyle=['rgba(255,190,200,.85)','rgba(180,215,240,.85)','rgba(250,220,150,.85)','rgba(185,225,190,.85)'][k%4];c.fillRect(-w2,-h2,2*w2,2*h2);
+  c.fillStyle='rgba(255,255,255,.45)';for(let x=-w2+S*.012;x<w2-S*.01;x+=S*.03)c.fillRect(x,-h2,S*.012,2*h2);
+}
+// 스티커 하나: [이름, 가로, 세로, 크기, 기울기]. 자리는 종이에 대한, 크기는 짧은 쪽에 대한 비율
+const ART=self.STICKERS||{};
+function stick(c,[name,x,y,size,deg],{W,H},S){
+  const art=ART[name]?.[1];if(!art)return;
+  const q=size*S/100, ps=art.map(([ink,d,w])=>[ink,new Path2D(d),w||0]);
+  c.save();c.translate(x*W,y*H);c.rotate(deg*Math.PI/180);c.scale(q,q);c.translate(-50,-50);c.lineJoin=c.lineCap='round';c.fillStyle=c.strokeStyle='#fff';
+  for(const shade of[1,0]){c.shadowColor=shade?'rgba(80,50,40,.35)':'transparent';c.shadowBlur=S*.012;c.shadowOffsetY=S*.004;for(const[,p,w]of ps){c.lineWidth=w+11;c.stroke(p);if(!w)c.fill(p)}} // 하얀 테두리
+  for(const[ink,p,w]of ps)if(w){c.strokeStyle=ink;c.lineWidth=w;c.stroke(p)}else{c.fillStyle=ink;c.fill(p)}
+  c.restore();
+}
+function pool(d){ // 날짜에 어울리는 스티커
+  const n=dayNo(d), m=+d.slice(5,7), day=special(d);
+  const base=!m?['heart','star','cloud','bear','rabbit','flower','ribbon']:m===12?['tree','santa','snow','gift','snowman','star']:m<3?['snow','snowman','cloud','heart','bear','star']:m<6?['flower','tulip','butterfly','chick','rabbit','heart']:m<9?['sun','melon','cloud','rainbow','duck','star']:['maple','acorn','moon','bear','heart','star'];
+  return day&&n>1?['cake','crown','balloon','gift','heart','star']:n>0&&n<=100?['foot','bottle',...base.slice(0,4)]:base;
+}
+// 얼굴과 글을 피하고, 사진 가운데보다는 모서리와 빈 데에 붙인다. had에 있던 것은 자리가 괜찮으면 그대로 둔다
+function scatter(want,{W,H,S,wins,faces,texts},had=[],rnd=Math.random){
+  const got=[];
+  for(const[name,size]of want){
+    const r=size*S/2, hit=(x,y,[a,b,d,e])=>Math.max(0,Math.min(d,x+r)-Math.max(a,x-r))*Math.max(0,Math.min(e,y+r)-Math.max(b,y-r))/(4*r*r);
+    const cost=(x,y)=>{
+      if(x<r*1.1||y<r*1.1||x>W-r*1.1||y>H-r*1.1)return 99;
+      let t=0;for(const f of faces)t+=60*hit(x,y,f);for(const[a,b,d,e]of texts)t+=60*hit(x,y,[a-S*.02,b-S*.02,d+S*.02,e+S*.02]);
+      for(const g of got){const d=Math.hypot(x-g[1]*W,y-g[2]*H)-r-g[3]*S/2;t+=d<0?50:-Math.min(1.2,d/S)}
+      for(const w of wins){const[X,Y]=swing(w,w[4],x,y),d=Math.min(X-w[0],w[0]+w[2]-X)+Math.min(Y-w[1],w[1]+w[3]-Y);if(X>w[0]&&X<w[0]+w[2]&&Y>w[1]&&Y<w[1]+w[3])t+=4*d/S}
+      return t};
+    const old=had.find(o=>o[0]===name);if(old&&cost(old[1]*W,old[2]*H)<4){got.push(old);continue}
+    let best=null;for(let n=220;n--;){const x=rnd()*W,y=rnd()*H,t=cost(x,y)+rnd()*.35;if(!best||t<best[0])best=[t,x,y]}
+    if(best[0]<4)got.push([name,+(best[1]/W).toFixed(4),+(best[2]/H).toFixed(4),size,Math.round(rnd()*28-14)]);
+  }
+  return got;
+}
+// 꾸민 글 자리에 가장 크게 들어가는 줄 나누기로 가운데에 쓴다
+function write(c,[x,y,w,h],sets,place){
+  let best=null;
+  for(const set of sets){const ls=set.filter(l=>l[0]);if(!ls.length)continue;
+    const wide=Math.max(...ls.map(([s,f,q])=>{c.font=`${q}px ${f}`;return c.measureText(s).width})), tall=ls.reduce((t,l)=>t+l[2]*1.2,0), k=Math.min(1.3,w/wide,h/tall);if(!best||k>best.k+.01)best={ls,k,wide:wide*k,tall:tall*k}}
+  if(!best)return[];
+  const{ls,k,wide,tall}=best, p={left:0,right:1}[place]??.5, X=x+w*p;let Y=y+(h-tall)/2;c.textAlign=['left','center','right'][p*2];c.textBaseline='alphabetic';
+  for(const[s,f,q,ink]of ls){c.font=`${q*k}px ${f}`;c.fillStyle=ink||'#5b4038';c.fillText(s,X,Y+q*k*.92);Y+=q*k*1.2}
+  return[[X-wide*p,y+(h-tall)/2,X+wide*(1-p),y+(h+tall)/2]];
+}
+// marks: 스티커 목록, 또는 {seed, had}면 알아서 붙인다. print면 잘려 나갈 데까지 그린다. 붙인 스티커와 피할 자리를 돌려준다
+async function draw(cv,plan,date,long,get,{live=()=>true,marks=[],bg=0,print=false}={}){
+  const S=Math.round(long/RATIO[opt.paper]), a=area(plan,S), {W,H,band}=a, o={...opt}, grow=album(), free=plan.free, frame=framed(plan), gap=gapOf(plan,S), ex=print?a.ex:0, ey=print?a.ey:0, day0=date;
+  const t=document.createElement('canvas'), c=t.getContext('2d');const cut=print?Math.round:Math.floor;t.width=cut(W+2*ex);t.height=cut(H+2*ey);
+  c.fillStyle='#fff';c.fillRect(0,0,t.width,t.height);c.imageSmoothingQuality='high';c.translate(ex,ey);if(free)ground(c,plan,bg,a,S);
+  const heads=[], seats=[], wins=[], texts=[], real=plan.its[0].f, memo=grow?real?titleOf(plan.its):o.split==='pair'?'이만큼 자랐어요':'우리 아기 성장 기록':memoOf(plan.its), tags=[];
   if(grow){date='';if(o.style!=='clean')o.style='frame'} // 필름 글꼴에는 한글이 없다
   for(const[k,i]of plan.its.entries()){ // 큰 사진을 한꺼번에 열지 않도록 하나씩
     const img=await get(i);if(!live())return;
-    const iw=img.width, ih=img.height, g=seat(plan,k,a,gap,iw,ih);seats.push(g);
-    if(grow&&real)tags.push([o.split==='grow'?stage(i.date):opt.birth?`${stage(i.date)} · ${label(i.date,o.style)}`:label(i.date,o.style),g.x,g.y,g.w,g.h]);
-    c.drawImage(img,g.X,g.Y,g.sw,g.sh,g.x,g.y,g.w,g.h);
-    if(i.face&&!(frame&&plan.its.length===1)){const[a,b,d,e]=i.face,m=v=>g.x+Math.min(g.w,Math.max(0,(v*iw-g.X)*g.z)),j=v=>g.y+Math.min(g.h,Math.max(0,(v*ih-g.Y)*g.z));heads.push([m(a),j(b),m(d),j(e)])}
+    const iw=img.width, ih=img.height, g=seat(plan,k,a,gap,iw,ih), box=rect(plan,k,a,gap), deg=plan.cells[k][4]||0;seats.push(g);wins.push([...box,deg]);
+    if(grow&&real)tags.push([o.split==='grow'?stage(i.date):opt.birth?`${stage(i.date)} · ${label(i.date,o.style)}`:label(i.date,o.style),[g.x,g.y,g.w,g.h],box,deg]);
+    c.save();if(free){tilt(c,box,deg);mount(c,KINDS[free.kind],box,S)}
+    c.drawImage(img,g.X,g.Y,g.sw,g.sh,g.x,g.y,g.w,g.h);c.restore();
+    if(free&&KINDS[free.kind].tape){c.save();tilt(c,box,deg);tape(c,box,S,k);c.restore()}
+    if(i.face&&!(frame&&plan.its.length===1)){
+      const[b,d,e,f]=i.face,m=v=>g.x+Math.min(g.w,Math.max(0,(v*iw-g.X)*g.z)),j=v=>g.y+Math.min(g.h,Math.max(0,(v*ih-g.Y)*g.z)),x=(m(b)+m(e))/2,y=(j(d)+j(f))/2,[X,Y]=swing(box,deg,x,y,1),hw=(m(e)-m(b))/2,hh=(j(f)-j(d))/2;heads.push([X-hw,Y-hh,X+hw,Y+hh])}
     img.close?.();
   }
-  for(const[s,l,u,w,h]of tags){
-    let q=Math.min(S*.075*SCALE[o.size],h*.2);c.font=`${q}px ${FONT[o.style][0]}`;q*=Math.min(1,(w-q*.7)/c.measureText(s).width);c.font=`${q}px ${FONT[o.style][0]}`;c.fillStyle='#fff';c.shadowColor='rgba(0,0,0,.65)';c.shadowBlur=q*.3;c.textAlign='left';c.textBaseline='alphabetic';
-    for(let n=2;n--;)c.fillText(s,l+q*.35,u+h-q*.35,w-q*.7);
+  for(const[s,[l,u,w,h],box,deg]of tags){
+    const foot=free&&!free.kind;let q=foot?S*.05*SCALE[o.size]:Math.min(S*.075*SCALE[o.size],h*.2);c.save();if(free)tilt(c,box,deg);
+    c.font=`${q}px ${FONT[o.style][0]}`;q*=Math.min(1,(foot?box[2]:w-q*.7)/c.measureText(s).width);c.font=`${q}px ${FONT[o.style][0]}`;c.textBaseline='alphabetic';
+    if(foot){c.fillStyle='#5b4038';c.textAlign='center';c.fillText(s,box[0]+box[2]/2,box[1]+box[3]+S*.035+q*.33);texts.push([box[0],box[1]+box[3],box[0]+box[2],box[1]+box[3]+S*.07])} // 폴라로이드 아래 여백에
+    else{c.fillStyle='#fff';c.shadowColor='rgba(0,0,0,.65)';c.shadowBlur=q*.3;c.textAlign='left';for(let n=2;n--;)c.fillText(s,l+q*.35,u+h-q*.35,w-q*.7);texts.push([l,u+h-q*1.2,l+q*.5+c.measureText(s).width,u+h])}
+    c.restore();
   }
   c.shadowColor='transparent';
-  if(date||memo){
+  if(free){
+    const[f,z]=FONT[o.style], F=o.style==='film'?FONT.clean:FONT[o.style], Q=S*SCALE[o.size]*1.05, day=date&&label(date,o.style), days=date&&age(date), M=[memo,F[0],Q*F[1]*1.1], ink=o.style==='film'?'#e0701c':'';
+    const[x,y,w,h]=free.text;texts.push(...write(c,[x*W,y*H,w*W,h*H],[[M,[day,f,Q*z*.85,ink],[days,F[0],Q*F[1]*.75]],...(o.style==='film'?[]:[[M,[[day,days].filter(Boolean).join(' · '),f,Q*z*.8]]])],o.place));
+  }else if(date||memo){
     // 나눈 종이에서는 가장 큰 칸 안에 넣어 경계선과 작은 사진을 피한다 (액자는 아래 여백)
     const top=plan.cells.reduce((m,q,k,l)=>q[2]*q[3]>=l[m][2]*l[m][3]-1e-9?k:m,0), g=seats[top];
-    const[bx,by,bw,bh]=frame?[0,0,1,1]:g.size<1?[g.x/W,g.y/H,g.w/W,g.h/H]:plan.cells[top], pad=bw<1||bh<1?S*.05:S*.08;
+    const[bx,by,bw,bh]=frame?[0,0,1,1]:g.size<1?[Math.max(0,g.x/W),Math.max(0,g.y/H),Math.min(1,g.w/W),Math.min(1,g.h/H)]:plan.cells[top], pad=bw<1||bh<1?S*.05:S*.08; // 사진을 줄였으면 하얀 데가 아니라 사진 위에 쓴다
     const[f,z]=FONT[o.style], F=o.style==='film'?FONT.clean:FONT[o.style], Q=S*SCALE[o.size], day=date&&label(date,o.style), days=date&&age(date), sub=[day,days].filter(Boolean).join(' · ');
     const lines=(frame?[[memo,f,Q*z],[sub,f,Q*z*(memo?.72:1)]]:[[memo,F[0],Q*F[1]],[day,f,Q*z],[days,F[0],Q*F[1]*.88]]).filter(l=>l[0]);
     const wide=([s,f,q])=>{c.font=`${q}px ${f}`;return c.measureText(s).width}, room=bw*W-2*pad;
@@ -213,17 +337,26 @@ async function draw(cv,plan,date,long,get,live=()=>true){
     const tall=lines.reduce((t,l)=>t+l[2]*1.3,0), fit=Math.min(1,...lines.map(l=>room/wide(l)),(frame?band*.95:bh*H*.45)/tall), px=Q*z*fit;
     let base=frame?H-band*(lines.length>1?.24:.36):(by+bh)*H-pad*1.05;
     const X={left:bx*W+pad,center:(bx+bw/2)*W,right:(bx+bw)*W-pad}, tw=Math.max(...lines.map(wide))*fit;
-    const low=base, high=by*H+pad*.6+tall*fit*.9;
-    const hit=([p,base])=>{const l=X[p]-{left:0,center:tw/2,right:tw}[p];return heads.reduce((t,[a,b,d,e])=>t+Math.max(0,Math.min(d,l+tw)-Math.max(a,l))*Math.max(0,Math.min(e,base)-Math.max(b,base-tall*fit)),0)};
+    const low=base, high=by*H+pad*.6+tall*fit*.9, from=p=>X[p]-{left:0,center:tw/2,right:tw}[p];
+    const hit=([p,base])=>{const l=from(p);return heads.reduce((t,[a,b,d,e])=>t+Math.max(0,Math.min(d,l+tw)-Math.max(a,l))*Math.max(0,Math.min(e,base)-Math.max(b,base-tall*fit)),0)};
     const spots=[low,...(frame?[]:[high])].flatMap(y=>['right','left','center'].map(p=>[p,y]));
     const[place,y]=o.place==='auto'?spots.reduce((m,p)=>hit(p)<hit(m)-1?p:m):[o.place,low], x=X[place];base=y; // 얼굴을 덜 가리는 자리, 아래쪽부터
+    texts.push([from(place),base-tall*fit*.9,from(place)+tw,base+px*.25]);
     c.textAlign=place;c.textBaseline='alphabetic';
     if(frame)c.fillStyle='#4a3a3a';
     else if(o.style==='film'){c.fillStyle='#ffa03c';c.shadowColor='#ff5a00';c.shadowBlur=px*.45}
     else{c.fillStyle='#fff';c.shadowColor='rgba(0,0,0,.6)';c.shadowBlur=px*.3;c.shadowOffsetY=px*.04}
     for(const[s,f,q]of lines.reverse()){c.font=`${q*fit}px ${f}`;for(let n=frame?1:2;n--;)c.fillText(s,x,base);base-=q*fit*1.3} // 두 번 그려 그림자를 진하게
   }
+  c.shadowColor='transparent';c.shadowOffsetY=0;
+  const info={W,H,S,wins,faces:heads,texts};
+  if(!Array.isArray(marks)){ // 알아서 붙이기
+    const rnd=dice(marks.seed*7919+plan.its.reduce((t,i)=>t*31+(i.no||0)|0,plan.its.length)), names=pool(day0||'').map(n=>[rnd(),n]).sort((a,b)=>a[0]-b[0]).map(v=>v[1]);
+    const n=plan.its.length>1?5:3;marks=scatter(names.slice(0,n).map((name,k)=>[name,k?.12+.03*rnd():.17]),info,marks.had||[],rnd);
+  }
+  for(const m of marks)stick(c,m,a,S);
   cv.width=t.width;cv.height=t.height;cv.getContext('2d').drawImage(t,0,0);
+  return{marks,info};
 }
 // 같은 날 찍은 사진끼리 한 장에 2~4장씩 묶는다
 function group(){
@@ -263,6 +396,11 @@ c.fillStyle='#fff6ee';c.beginPath();c.moveTo(0,650);c.bezierCurveTo(350,570,800,
 c.fillStyle='#b98a86';c.fillRect(0,690,1200,121)}
 const n=new Date(), today=[n.getFullYear(),n.getMonth()+1,n.getDate()].map(v=>String(v).padStart(2,'0')).join('-');
 
+// 여러 장을 나눌 때는 예시도 여러 장으로
+function sample(){
+  const its=[0,1,2].slice(0,opt.split==='one'?1:opt.split==='pair'?2:3).map(no=>({no,w:1200,h:811,alts:[],...(opt.split==='one'?{}:{fx:[.12,.5,.9][no],fy:.55,size:{[opt.split]:1.7}})}));
+  return plans(its)[0];
+}
 function segs(id,map,key){$(id).innerHTML=Object.entries(map).map(([k,v])=>`<button data-k="${k}" aria-pressed="${opt[key]===k}">${v}</button>`).join('');
   $(id).onclick=e=>{const k=e.target.dataset.k;if(!k||busy)return;opt[key]=k;keep();
     for(const b of $(id).children)b.setAttribute('aria-pressed',b.dataset.k===k);render()}}
@@ -285,20 +423,20 @@ async function render(done=false,at=0){
   const my=++turn, live=()=>my===turn;
   stale();over=done;from=at;await fonts();if(!live())return;
   $('sample').hidden=items.length>0;
-  if(!items.length)await draw($('sample'),{wide:true,cells:CELLS[1][0],its:[scene]},today,1200,i=>i,live);
+  if(!items.length)await draw($('sample'),sample(),today,1200,()=>scene,{live,marks:opt.stick?{seed:3}:[]});
   sheets=group().map(its=>{
     const ps=plans(its),lay=kin(its).map(i=>i.lay?.[opt.split]).find(Boolean);let v=ps.findIndex(p=>sig(p)===lay);
     if(lay&&v<0){ // 손으로 고친 칸
-      const[wide,cells,nos]=JSON.parse(lay),mine=nos?nos.map(n=>its.find(i=>i.no===n)):its;
-      if(cells.length===its.length&&mine.every(Boolean))v=ps.push({wide,cells,its:mine,mine:true})-1;
+      const[wide,cells,nos,free]=JSON.parse(lay),mine=nos?nos.map(n=>its.find(i=>i.no===n)):its;
+      if(cells.length===its.length&&mine.every(Boolean))v=ps.push({wide,cells,its:mine,free,mine:true})-1;
     }
-    return{plans:ps,v:Math.max(0,v),cv:document.createElement('canvas')}});
+    return{plans:ps,v:Math.max(0,v),cv:document.createElement('canvas'),deco:decoOf(its)}});
   $('list').replaceChildren(...sheets.map(card));bar();
   if(cur){const i=plan(cur).its[sel],s=sheets.find(s=>plan(s).its.includes(i));edit(s,plan(s).its.indexOf(i))} // 맞추는 중에 칸 수를 바꿨을 때
   for(const s of sheets){await paint(s,live);if(!live())return}
 }
 let gone=[];
-const sig=p=>JSON.stringify([p.wide,p.cells,album()?0:p.its.map(i=>i.no)]); // 고른 배치를 다시 찾는 표시
+const sig=p=>JSON.stringify([p.wide,p.cells,album()?0:p.its.map(i=>i.no),...(p.free?[p.free]:[])]); // 고른 배치를 다시 찾는 표시
 // 이어서 하기: 사진과 맞춘 내용을 이 폰의 브라우저 안에만 담아 둔다
 const db=new Promise((ok,no)=>{const q=indexedDB.open('photoDate',1);q.onupgradeneeded=()=>q.result.createObjectStore('work');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);setTimeout(()=>no(Error('늦음')),8000)}); // 저장소가 답이 없으면 저장 없이 진행
 db.catch(()=>{});
@@ -330,7 +468,16 @@ $('dup').onclick=()=>{if(busy)return;const bad=items.filter(i=>i.best===false);
   if(bad.length){gone=[...gone,...bad];items=items.filter(i=>i.best!==false)}else{items=[...items,...gone].sort((a,b)=>a.no-b.no);gone=[]}again()};
 const plan=s=>s.plans[s.v], sheetDate=s=>plan(s).its[0].date;
 const remember=s=>{for(const i of kin(plan(s).its))i.lay={...i.lay,[opt.split]:sig(plan(s))}};
-const paint=(s,live)=>draw(s.cv,plan(s),sheetDate(s),700,i=>i.small,live);
+// 꾸민 내용은 그 종이의 사진들에 적어 둔다. 사진 구성이 바뀌면 쓰지 않는다. {list: 직접 고른 스티커, seed: 알아서 붙이는 순서, had: 알아서 붙인 자리, bg: 바탕}
+const crew=its=>album()?'':its.map(i=>i.no).sort((a,b)=>a-b).join();
+const decoOf=its=>{const d=kin(its).map(i=>i.deco?.[opt.split]).find(Boolean);return d?.crew===crew(its)?d:{}};
+const adorn=(s,d)=>{s.deco={...s.deco,...d,crew:crew(plan(s).its)};for(const i of kin(plan(s).its))i.deco={...i.deco,[opt.split]:s.deco}};
+const looks=(s,auto=opt.stick)=>({marks:s.deco.list??(auto?{seed:s.deco.seed||0,had:s.marks||s.deco.had}:[]),bg:s.deco.bg||0});
+async function paint(s,live){const d=await draw(s.cv,plan(s),sheetDate(s),700,i=>i.small,{live,...looks(s)});if(!d)return;
+  if(s.marks&&!s.deco.list&&opt.stick){adorn(s,{had:d.marks});save()} // 고친 뒤에 다시 열어도 같은 자리에 있게
+  s.marks=d.marks;
+}
+const clear=s=>{s.marks=null;if(s.deco.had)adorn(s,{had:undefined})}; // 배치가 바뀌면 스티커 자리도 새로 잡는다
 const load=f=>createImageBitmap(f); // 다 그리면 close()로 바로 놓아준다. 안 그러면 30장에 900MB를 쓴다
 async function shot(f){ // [날짜, 정렬용 시각]
   let s='';
@@ -340,44 +487,69 @@ async function shot(f){ // [날짜, 정렬용 시각]
   const m=s.match(/^(\d{4})\D?(\d\d)\D?(\d\d)/);
   return m&&+m[1]>1970&&+m[2]>=1&&+m[2]<=12&&+m[3]>=1&&+m[3]<=31?[`${m[1]}-${m[2]}-${m[3]}`,s.replace(/\D/g,'').padEnd(14,'0')]:['','9'];
 }
-// 사진과 칸 맞추기: 사진은 밀거나 벌리고, 칸은 경계를 끈다
-let cur=null, sel=0, grab=null, first='', shown=0; // sel: 고른 칸, first: 열 때의 배치
+// 사진과 칸 맞추기: 사진은 밀거나 벌리고, 칸은 경계를 끈다. deco면 같은 화면에서 스티커를 붙인다
+let cur=null, sel=0, grab=null, first='', shown=0, deco=false; // sel: 고른 칸(deco면 고른 스티커), first: 열 때의 배치
 const fingers=new Map(), LEAST=.15; // 가장 좁은 칸 (종이에 대한 비율)
 const near=(a,b)=>Math.abs(a-b)<1e-6;
-const geo=()=>{const p=plan(cur),S=Math.min($('big').width,$('big').height);return[p,area(p.wide,S),gapOf(p,S)]};
-const edges=p=>p.cells.flatMap(([x,y,w,h])=>[[0,x+w,y,h],[1,y+h,x,w]]).filter(e=>e[1]<.999); // 칸 사이 경계 [가로선이면 1, 위치, 시작, 길이]
+const geo=()=>{const p=plan(cur),S=Math.min($('big').width,$('big').height);return[p,area(p,S),gapOf(p,S)]};
+const edges=p=>p.free?[]:p.cells.flatMap(([x,y,w,h])=>[[0,x+w,y,h],[1,y+h,x,w]]).filter(e=>e[1]<.999); // 칸 사이 경계 [가로선이면 1, 위치, 시작, 길이]
 const own=()=>{let p=plan(cur);if(!p.mine){p={...p,mine:true};cur.plans=[...cur.plans.filter(q=>!q.mine),p];cur.v=cur.plans.length-1}return p}; // 고친 모양은 맨 뒤에 하나만 둔다
 const mates=i=>i.date?items.filter(v=>v.date===i.date):[i];
-async function show(){
-  const n=++shown, live=()=>n===shown&&cur;
-  await draw($('big'),plan(cur),sheetDate(cur),1000,i=>i.small,live);if(!live())return;
-  const[p,a,gap]=geo(), g=seat(p,sel,a,gap), i=p.its[sel];
-  $('zoom').min=g.least;$('zoom').value=g.size;$('swap').disabled=album()&&i.alts.length<2;
+async function show(auto){
+  const n=++shown, live=()=>n===shown&&cur, s=cur, {marks,bg}=looks(s,auto);
+  const d=await draw($('big'),plan(s),sheetDate(s),1000,i=>i.small,{live,bg,marks:s.marks||marks});if(!live()||!d)return;
+  s.marks=d.marks;s.info=d.info; // 맞추는 동안에는 스티커가 제자리에 있게
+  const[p,a,gap]=geo(), c=$('big').getContext('2d'), S=Math.min(a.W,a.H), t=S*.012, r=t*4;c.strokeStyle='#b8324f';c.lineWidth=t; // 고른 것 표시는 이 화면에만 그린다
+  if(deco){
+    const m=s.marks[sel];$('zoom').disabled=$('swap').disabled=!m;$('zoom').min=.06;$('zoom').value=m?m[3]:.17;tray();
+    if(m){c.setLineDash([t*2,t*2]);c.lineWidth=t*.6;c.beginPath();c.arc(m[1]*a.W,m[2]*a.H,m[3]*S*.62,0,7);c.stroke()}
+    return;
+  }
+  const g=seat(p,sel,a,gap), i=p.its[sel];$('zoom').min=g.least;$('zoom').value=g.size;$('swap').disabled=album()&&i.alts.length<2;
   if(p.its.length<2)return;
-  const c=$('big').getContext('2d'), t=Math.min(a.W,a.H)*.012, r=t*4, [l,u,w,h]=rect(p,sel,a,gap); // 고른 사진 테두리와 경계 손잡이는 이 화면에만 그린다
-  c.strokeStyle='#b8324f';c.lineWidth=t;c.strokeRect(l+t/2,u+t/2,w-t,h-t);c.lineCap='round';
+  const box=rect(p,sel,a,gap), [l,u,w,h]=box;c.save();if(p.free)tilt(c,box,p.cells[sel][4]);c.strokeRect(l+t/2,u+t/2,w-t,h-t);c.restore();c.lineCap='round';
   for(const[v,e,s,n]of edges(p)){const x=a.x+(v?s+n/2:e)*a.w, y=a.y+(v?e:s+n/2)*a.h;
     for(const[ink,q]of[['#b8324f',t*3],['#fff',t*1.8]]){c.strokeStyle=ink;c.lineWidth=q;c.beginPath();c.moveTo(x-(v?r:0),y-(v?0:r));c.lineTo(x+(v?r:0),y+(v?0:r));c.stroke()}}
 }
 function shapes(){
   $('shapes').hidden=cur.plans.length<2;
   $('shapes').innerHTML=cur.plans.map((p,k)=>{const[W,H]=p.wide?[30,20]:[20,30];
-    return`<button data-k="${k}" aria-pressed="${k===cur.v}" aria-label="칸 모양 ${k+1}"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${p.cells.map(([x,y,w,h])=>`<rect x="${x*W+.7}" y="${y*H+.7}" width="${w*W-1.4}" height="${h*H-1.4}" rx="1"/>`).join('')}</svg></button>`}).join('');
+    return`<button data-k="${k}" aria-pressed="${k===cur.v}" aria-label="칸 모양 ${k+1}"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${p.cells.map(([x,y,w,h,t=0])=>`<rect x="${x*W+.7}" y="${y*H+.7}" width="${w*W-1.4}" height="${h*H-1.4}" rx="${p.free?1.8:1}" transform="rotate(${t*1.6} ${(x+w/2)*W} ${(y+h/2)*H})"/>`).join('')}</svg></button>`}).join('');
 }
-async function edit(s,k=0){
+const SVG=art=>`<svg viewBox="0 0 100 100" stroke-linejoin="round" stroke-linecap="round">${art.map(([ink,d,w])=>`<path d="${d}" ${w?`fill="none" stroke="${ink}" stroke-width="${w}"`:`fill="${ink}"`}/>`).join('')}</svg>`;
+const stock=d=>{$('tray').innerHTML=[...new Set([...pool(d),...Object.keys(ART)])].filter(k=>ART[k]).map(k=>[k,ART[k]]).map(([k,[name,art]])=>`<button data-k="${k}" aria-label="${name}">${SVG(art)}</button>`).join('')}; // 그날에 어울리는 것부터
+function tray(){for(const b of $('tray').children)b.setAttribute('aria-pressed',cur.marks.some(m=>m[0]===b.dataset.k))}
+async function edit(s,k=0,d=false){
   if(busy)return;
-  cur=s;sel=k;const p=plan(s), n=p.its.length, day=opt.split==='auto'?mates(p.its[k]):[];first=sig(p);
-  $('tip').textContent=n>1?'사진은 밀고, 칸은 경계를 끄세요':'밀거나 두 손가락으로 벌려 보세요';
-  $('swap').hidden=album()?p.its.every(i=>i.alts.length<2):n<2;$('swap').textContent=album()?'같은 달 다른 사진':'자리 바꾸기';
-  $('counts').hidden=day.length<2;$('counts').innerHTML=[1,2,3,4].slice(0,day.length).map(v=>`<button data-k="${v}" aria-pressed="${v===(p.its[k].cap||n)}">${v}칸</button>`).join('');
-  shapes();await show();if(cur&&!$('edit').open)$('edit').showModal();
+  const p=plan(s), n=p.its.length, day=opt.split==='auto'&&!d?mates(p.its[k]):[];if(cur!==s)first=sig(p);cur=s;sel=k;deco=d;
+  $('tip').textContent=d?'누르면 붙고, 끌면 옮겨져요':n<2?'밀거나 두 손가락으로 벌려 보세요':p.free?'사진은 밀고, 벌리면 커져요':'사진은 밀고, 칸은 경계를 끄세요';
+  $('zoomname').textContent=d?'스티커 크기':'사진 크기';$('zoom').max=d?.45:MAX;$('zoom').disabled=false;
+  $('tray').hidden=$('autos').hidden=!d;$('grounds').hidden=!d||!p.free;
+  $('grounds').innerHTML=GROUNDS.map((v,k)=>`<button data-k="${k}" aria-pressed="${k===(s.deco.bg||0)}" aria-label="바탕 ${k||'알아서'}" style="background:${v||`hsl(${hue(p.its[0])} 62% 91%)`}"></button>`).join('');
+  $('swap').hidden=!d&&(album()?p.its.every(i=>i.alts.length<2):n<2);$('swap').textContent=d?'이 스티커 떼기':album()?'같은 달 다른 사진':'자리 바꾸기';
+  $('counts').hidden=day.length<2;$('counts').innerHTML=[1,2,3,4,5,6].slice(0,day.length).map(v=>`<button data-k="${v}" aria-pressed="${v===(p.its[k].cap||n)}">${v}칸</button>`).join('');
+  shapes();if(d){$('shapes').hidden=true;stock(sheetDate(s)||'')}await show();if(cur&&!$('edit').open){$('edit').showModal();$('shapes').children[cur.v]?.scrollIntoView({block:'nearest',inline:'center'});$('tray').scrollLeft=0}
 }
+const relay=()=>{clear(cur);edit(cur,sel)};
+const put=list=>{cur.marks=list;adorn(cur,{list})}; // 직접 고른 스티커
+$('tray').onclick=e=>{ // 누르면 빈 데를 찾아 붙이고, 다시 누르면 뗀다
+  const k=e.target.closest('button')?.dataset.k;if(!k||!cur.info)return;
+  const rest=cur.marks.filter(m=>m[0]!==k), {W,H,S,faces}=cur.info;
+  if(rest.length<cur.marks.length){put(rest);sel=-1}
+  else{const taken=rest.map(([,x,y,q])=>[x*W-q*S/2,y*H-q*S/2,x*W+q*S/2,y*H+q*S/2]);
+    put([...rest,scatter([[k,.17]],{...cur.info,faces:[...faces,...taken]})[0]||[k,.5,.5,.17,0]]);sel=rest.length}
+  show();
+};
+$('grounds').onclick=e=>{const k=e.target.dataset.k;if(k==null)return;adorn(cur,{bg:+k});for(const b of $('grounds').children)b.setAttribute('aria-pressed',b===e.target);show()};
+$('reroll').onclick=async()=>{const s=cur;adorn(s,{seed:(s.deco.seed||0)+1,list:undefined,had:undefined});s.marks=null;sel=-1;await show(true);if(!opt.stick&&cur===s)put(s.marks)}; // 자동을 꺼 두었으면 직접 고른 것으로 친다
+$('peel').onclick=()=>{put([]);sel=-1;show()};
 $('done').onclick=()=>$('edit').close();
 $('edit').onclose=()=>{const s=cur,my=turn;if(sig(plan(s))!==first)remember(s);cur=grab=null;fingers.clear();stale();paint(s,()=>my===turn);bar()};
 $('shapes').onclick=e=>{const b=e.target.closest('button');if(!b)return;
-  const i=plan(cur).its[sel];cur.v=+b.dataset.k;sel=plan(cur).its.indexOf(i);shapes();$('shapes').children[cur.v].focus();show()};
+  const i=plan(cur).its[sel];cur.v=+b.dataset.k;sel=plan(cur).its.indexOf(i);relay();$('shapes').children[cur.v].focus()};
 $('counts').onclick=e=>{const n=+e.target.dataset.k;if(!n)return;for(const i of mates(plan(cur).its[sel]))i.cap=n;render()};
 $('swap').onclick=()=>{
+  if(deco){put(cur.marks.filter((_,k)=>k!==sel));sel=-1;show();return}
   if(album()){const i=plan(cur).its[sel],next=i.alts[(i.alts.indexOf(i)+1)%i.alts.length];next.pick=1+Math.max(0,...i.alts.map(v=>v.pick||0));
     for(const p of cur.plans)p.its=p.its.map((v,j)=>j===sel?next:v)}
   else{const p=own(),n=(sel+1)%p.its.length;p.its=[...p.its];[p.its[sel],p.its[n]]=[p.its[n],p.its[sel]];sel=n;shapes()} // 다음 칸 사진과 맞바꾼다
@@ -389,39 +561,49 @@ function aim(i,g,px,py,x,y){ // 사진의 (px,py)가 그림의 (x,y)에 오게. 
   if(g.ry*g.z>=1)i.fy=clamp((py-(y-g.y)/g.z)/g.ry);
 }
 $('zoom').oninput=()=>{
+  if(deco){put(cur.marks.map((m,k)=>k===sel?[m[0],m[1],m[2],+$('zoom').value,m[4]]:m));show();return}
   const[p,a,gap]=geo(), i=p.its[sel], o=seat(p,sel,a,gap);resize(i,+$('zoom').value,o.least);
   if(i.fx!=null||i.fy!=null){const g=seat(p,sel,a,gap);aim(i,g,o.X+o.sw/2,o.Y+o.sh/2,g.x+g.w/2,g.y+g.h/2)} // 옮긴 적이 없으면 얼굴을 따라간다
   show();
 };
-const spot=()=>{ // 손가락들의 가운데, 벌어진 정도, 화면 1px이 그림에서 몇 px인지
+const spot=()=>{ // 손가락들의 가운데, 벌어진 정도, 화면 1px이 그림에서 몇 px인지, 손가락 사이 각도
   const r=$('big').getBoundingClientRect(), q=$('big').width/r.width, [m,n=m]=[...fingers.values()];
-  return[((m[0]+n[0])/2-r.left)*q,((m[1]+n[1])/2-r.top)*q,Math.max(1,Math.hypot(m[0]-n[0],m[1]-n[1])*q),q];
+  return[((m[0]+n[0])/2-r.left)*q,((m[1]+n[1])/2-r.top)*q,Math.max(1,Math.hypot(m[0]-n[0],m[1]-n[1])*q),q,Math.atan2(n[1]-m[1],n[0]-m[0])];
 };
 function hold(){ // 손가락 수가 바뀔 때마다 지금 자리를 새 기준으로 삼는다
   const was=grab;grab=null;if(!fingers.size)return;
-  const[p,a,gap]=geo(), [x,y,d,q]=spot(), two=fingers.size>1;
+  const[p,a,gap]=geo(), [x,y,d,q,t]=spot(), two=fingers.size>1;
+  if(deco){
+    const S=Math.min(a.W,a.H), at=cur.marks.findLastIndex(m=>Math.hypot(x-m[1]*a.W,y-m[2]*a.H)<=Math.max(m[3]*S*.55,24*q)), k=was?was.m:at>=0?at:two?sel:-1;
+    if(k!==sel){sel=k;show()}
+    if(cur.marks[k])grab={m:k,x,y,d,t,from:cur.marks[k],moved:was?.moved};
+    return;
+  }
   if(!was&&!two){
     const far=([v,e,s,n])=>{const t=(v?(x-a.x)/a.w:(y-a.y)/a.h)-s;return t<0||t>n?1/0:Math.abs(v?y-a.y-e*a.h:x-a.x-e*a.w)};
     const e=edges(p).reduce((m,e)=>far(e)<far(m)?e:m,[0,-9,0,1]);
     if(far(e)<=14*q){grab={e,cells:p.cells,x,y};return}
   }
-  const at=p.its.findIndex((_,k)=>{const[l,u,w,h]=rect(p,k,a,gap);return x>=l&&x<=l+w&&y>=u&&y<=u+h});
+  const at=p.its.findLastIndex((_,k)=>{const b=rect(p,k,a,gap),[l,u,w,h]=b,[X,Y]=swing(b,p.cells[k][4],x,y);return X>=l&&X<=l+w&&Y>=u&&Y<=u+h});
   const k=was?.moved?was.k:at>=0?at:two?was?.k??sel:-1;if(k<0)return;
-  const i=p.its[k], g=seat(p,k,a,gap);grab={k,i,x,y,d,size:g.size,px:g.X+(x-g.x)/g.z,py:g.Y+(y-g.y)/g.z,moved:was?.moved};
+  const i=p.its[k], g=seat(p,k,a,gap), [X,Y]=swing(rect(p,k,a,gap),p.cells[k][4],x,y);grab={k,i,x,y,d,size:g.size,px:g.X+(X-g.x)/g.z,py:g.Y+(Y-g.y)/g.z,moved:was?.moved};
   if(k!==sel){sel=k;show()}
 }
 function drag(){
-  const[x,y,d,q]=spot(), two=fingers.size>1;
+  const[x,y,d,q,t]=spot(), two=fingers.size>1;
   if(!grab.moved&&!two&&Math.hypot(x-grab.x,y-grab.y)<6*q)return; // 톡 누른 것
   grab.moved=true;const[p,a,gap]=geo();
-  if(grab.e){
+  if(deco){
+    const{m,from:[name,X,Y,size,deg]}=grab, keep=v=>+Math.min(.98,Math.max(.02,v)).toFixed(4);
+    put(cur.marks.map((o,k)=>k===m?[name,keep(X+(x-grab.x)/a.W),keep(Y+(y-grab.y)/a.H),two?Math.min(.45,Math.max(.06,size*d/grab.d)):size,two?Math.round(deg+(t-grab.t)*180/Math.PI):deg]:o));
+  }else if(grab.e){
     const{e:[v,e],cells}=grab;let lo=0,hi=1;
     for(const c of cells){if(near(c[v]+c[v+2],e))lo=Math.max(lo,c[v]+LEAST);if(near(c[v],e))hi=Math.min(hi,c[v]+c[v+2]-LEAST)}
     const to=Math.round(Math.max(lo,Math.min(hi,e+(v?(y-grab.y)/a.h:(x-grab.x)/a.w)))*1e3)/1e3;
     own().cells=cells.map(c=>{c=[...c];if(near(c[v]+c[v+2],e))c[v+2]=to-c[v];else if(near(c[v],e)){c[v+2]+=c[v]-to;c[v]=to}return c});
   }else{
     const{k,i}=grab;if(two)resize(i,grab.size*d/grab.d,seat(p,k,a,gap).least);
-    aim(i,seat(p,k,a,gap),grab.px,grab.py,x,y);
+    aim(i,seat(p,k,a,gap),grab.px,grab.py,...swing(rect(p,k,a,gap),p.cells[k][4],x,y));
   }
   show();
 }
@@ -492,12 +674,12 @@ async function compare(){
 }
 function card(s){
   const el=document.createElement('figure'), its=plan(s).its, one=opt.split==='one', grow=album(), i0=its[0];el.className=sheetDate(s)?'':'none';
-  el.innerHTML=`<div><input type="date" aria-label="찍은 날짜"><input type="text" class="memo" maxlength="24" placeholder="한마디" aria-label="한마디"></div>${one?'<button aria-label="이 사진 빼기">✕</button>':s.plans.length>1?'<button class="mix">배치 바꾸기</button>':''}${grow?'':'<button class="mix say">한마디 추천</button>'}<button class="mix fit">${its.length>1||opt.split==='auto'&&mates(i0).length>1?'사진·칸 맞추기':'위치·크기 맞추기'}</button>`;
+  el.innerHTML=`<div><input type="date" aria-label="찍은 날짜"><input type="text" class="memo" maxlength="24" placeholder="한마디" aria-label="한마디"></div>${one?'<button aria-label="이 사진 빼기">✕</button>':s.plans.length>1?'<button class="mix">배치 바꾸기</button>':''}${grow?'':'<button class="mix say">한마디 추천</button>'}<button class="mix fit">${its.length>1||opt.split==='auto'&&mates(i0).length>1?'사진·칸 맞추기':'위치·크기 맞추기'}</button><button class="mix deco">스티커 꾸미기</button>`;
   el.prepend(s.cv);if(grow)el.querySelector('[type=date]').hidden=true;
   if(grow)el.style.gridColumn='1/-1';
   const tag=one&&(i0.best?'추천':i0.blur>SHAKY?'흔들림':i0.best===false?'비슷한 사진':'');if(tag)el.insertAdjacentHTML('beforeend',`<span class="tag${i0.best?' best':''}">${tag}</span>`);
-  const d=el.querySelector('input'), b=el.querySelector('button:not(.fit,.say)'), m=el.querySelector('.fit'), w=el.querySelector('.memo');d.value=sheetDate(s);
-  m.onclick=()=>edit(s);
+  const d=el.querySelector('input'), b=el.querySelector('button:not(.fit,.say,.deco)'), m=el.querySelector('.fit'), w=el.querySelector('.memo');d.value=sheetDate(s);
+  m.onclick=()=>edit(s);el.querySelector('.deco').onclick=()=>edit(s,-1,true);
   d.onchange=()=>{if(busy){d.value=sheetDate(s);return}for(const i of its){i.date=d.value;i.t=d.value?(d.value.replace(/\D/g,'')+i.t.slice(8)).padEnd(14,'0'):'9'}again()};
   const text=()=>grow?titleOf(plan(s).its):memoOf(its), say=el.querySelector('.say');
   w.value=text();if(grow)w.placeholder='제목';
@@ -513,7 +695,7 @@ function card(s){
   if(say)say.onclick=()=>{const t=tips(i0.date);w.value=t[t.indexOf(w.value.trim())+1]||'';w.oninput()}; // 끝까지 돌면 비운다
   if(b)b.onclick=()=>{if(busy)return;
     if(one){items=items.filter(x=>x!==its[0]);again()}
-    else{s.v=(s.v+1)%s.plans.length;remember(s);stale();const my=turn;paint(s,()=>my===turn);bar()}};
+    else{s.v=(s.v+1)%s.plans.length;clear(s);remember(s);stale();const my=turn;paint(s,()=>my===turn);bar()}};
   return el;
 }
 async function add(fs){
@@ -557,7 +739,7 @@ $('go').onclick=async()=>{
       await fonts();
       for(const[k,s]of sheets.entries()){
         $('msg').textContent=`만드는 중 ${k+1}/${sheets.length}`;
-        await draw(cv,plan(s),sheetDate(s),2400,i=>load(i.f));
+        {const{marks,bg}=looks(s);await draw(cv,plan(s),sheetDate(s),2400/BLEED[opt.paper][1],i=>load(i.f),{marks:s.marks||marks,bg,print:true})}
         const b=await new Promise(r=>cv.toBlob(r,'image/jpeg',.94));
         if(!b)throw Error('blob');
         done.push(new File([b],`photo_${sheetDate(s)||'nodate'}_${String(k+1).padStart(2,'0')}.jpg`,{type:'image/jpeg'}));
@@ -578,6 +760,8 @@ $('go').onclick=async()=>{
   lock(false);bar();
 };
 $('birth').value=opt.birth;$('birth').max=today;$('birth').onchange=e=>{if(busy){e.target.value=opt.birth;return}opt.birth=e.target.value;keep();render()};
+function extras(){for(const b of $('extras').children){const k=b.dataset.k;b.setAttribute('aria-pressed',opt[k]);b.textContent=`${k==='fancy'?'예쁜 배치':'자동 스티커'} ${opt[k]?'켬':'끔'}`}}
+$('extras').onclick=e=>{const k=e.target.dataset.k;if(!k||busy)return;opt[k]=!opt[k];keep();extras();render()};extras();
 segs('styles',STYLES,'style');segs('places',PLACES,'place');segs('sizes',SIZES,'size');segs('papers',PAPERS,'paper');segs('splits',SPLITS,'split');render();
 const back=reopen().catch(()=>{});
 if(location.protocol!=='file:'&&'serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
