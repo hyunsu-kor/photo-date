@@ -33,7 +33,7 @@ figure div{margin-top:6px}
 figure button{position:absolute;top:4px;right:4px;width:44px;min-height:44px;opacity:.85}
 .tag{position:absolute;top:4px;left:4px;padding:2px 8px;border-radius:9px;background:var(--card);font-size:14px;white-space:nowrap}
 .tag.best{background:var(--main);color:var(--on)}
-#dup,#fresh{width:100%;margin-top:6px}
+#dup,#fresh,#olds{width:100%;margin-top:6px}
 #splits{grid-auto-flow:row;grid-template-columns:1fr 1fr}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 figure .mix{position:static;width:100%;margin-top:4px;opacity:1}
@@ -59,7 +59,14 @@ dialog::backdrop{background:#000a}
 .memo{margin-top:4px}.memo::placeholder{color:var(--ink);opacity:.65}
 .none input[type=date]{outline:2px solid var(--main)}
 #bar{position:fixed;inset:auto 0 0;background:var(--bg);padding:10px 16px 16px;box-shadow:0 -4px 16px #0002}
-#bar button{display:block;width:100%;max-width:928px;margin:auto;min-height:54px;font-size:18px}
+#bar div{display:flex;gap:8px;max-width:928px;margin:auto}
+#bar button{flex:1;min-height:54px;font-size:18px}
+#works{display:grid;gap:8px;max-height:calc(100dvh - 150px);overflow-y:auto}
+.work{display:grid;grid-template-columns:1fr auto;gap:6px}
+.work .open{display:grid;grid-template-columns:76px 1fr;gap:10px;align-items:center;padding:6px;text-align:left}
+.work canvas{width:76px;height:60px;object-fit:contain}
+.work .drop{width:44px}
+#room{font-size:14px}#shut{width:100%}
 #msg{text-align:center;margin:0 0 8px}#msg:empty{display:none}
 </style></head><body>
 <main>
@@ -76,9 +83,11 @@ dialog::backdrop{background:#000a}
 <p id="hint">사진은 이 폰 안에서만 처리돼요.</p>
 <button id="dup" hidden></button>
 <button id="fresh" hidden></button>
+<button id="olds" hidden></button>
 <div id="list"></div>
 </main>
-<div id="bar" hidden><p id="msg" role="status"></p><button class="go" id="go"></button></div>
+<div id="bar" hidden><p id="msg" role="status"></p><div><button id="go"></button><button class="go" id="anew" hidden>새로 시작하기</button></div></div>
+<dialog id="shelf" aria-label="이전 작업"><div id="works"></div><p id="room"></p><button class="go" id="shut">닫기</button></dialog>
 <dialog id="edit" aria-label="사진과 칸 맞추기"><canvas id="big"></canvas><p id="tip"></p>
 <label id="zoomrow"><span id="zoomname"></span><input type="range" id="zoom" max="3" step="any"></label>
 <div class="row" id="shapes" role="group" aria-label="칸 모양"></div>
@@ -413,7 +422,8 @@ function bar(){
   $('bar').hidden=!items.length&&!busy;const miss=items.filter(i=>!i.date).length;
   $('go').disabled=busy||!sheets.length;
   if(busy)return;
-  save();const old=items.filter(i=>i.old).length;$('fresh').hidden=!items.length&&!gone.length;$('fresh').textContent=old&&old<items.length?`지난번 사진 ${old}장 빼기`:'모두 비우기';
+  save().catch(()=>{});$('anew').hidden=!over;$('go').classList.toggle('go',!over);
+  const old=items.filter(i=>i.old).length;$('fresh').hidden=over||!items.length&&!gone.length;$('fresh').textContent=old&&old<items.length?`지난번 사진 ${old}장 빼기`:'새로 시작하기';
   const bad=items.filter(i=>i.best===false).length;$('dup').hidden=!bad&&!gone.length;$('dup').textContent=bad?`비슷한 사진 ${bad}장 빼기`:`뺀 사진 ${gone.length}장 되돌리기`;
   if(!out){$('go').textContent=opt.split==='one'?`${items.length}장에 날짜 넣기`:`종이 ${sheets.length}장으로 만들기`;$('msg').textContent=from&&!over?`${from}번째까지 보냈어요. 이어서 보내면 돼요`:miss?album()?`날짜 없는 ${miss}장은 빠졌어요 (한 장씩에서 입력)`:`날짜를 못 찾은 사진 ${miss}장은 직접 골라 주세요`:opt.split==='pair'&&!sheets.length?'서로 다른 달에 찍은 사진이 필요해요':''}
   else if(sent>=out.length){$('go').textContent='다시 저장하기';$('msg').textContent='다 됐어요'}
@@ -442,28 +452,64 @@ const db=new Promise((ok,no)=>{const q=indexedDB.open('photoDate',1);q.onupgrade
 db.catch(()=>{});
 const work=async(mode,fn)=>{const t=(await db).transaction('work',mode),q=fn(t.objectStore('work'));return new Promise((ok,no)=>{t.oncomplete=()=>ok(q?.result);t.onabort=t.onerror=()=>no(t.error)})};
 let opened=false; // 지난번 것을 다 읽기 전에 빈 목록으로 덮어쓰지 않게
-function save(){
-  if(!opened)return;
-  const bare=({f,small,mini,alts,old,...i})=>i, ids=new Set([...items,...gone].map(i=>i.no));
-  work('readwrite',s=>{s.put({items:items.map(bare),gone:gone.map(bare),pair,done:over,sent:out?sent:from},'now');s.getAllKeys().onsuccess=e=>{for(const k of e.target.result)if(k!=='now'&&!ids.has(k))s.delete(k)}}).catch(()=>{});
+let past=[], made=0; // 이전 작업(나중에 넣은 것부터), 지금 작업을 다 만든 때
+const KEEP=10; // ponytail: 원본 사진까지 담으니 개수로 막는다. 그래도 공간이 모자라면 줄인 사진만 담는다
+const pack=()=>{const bare=({f,small,mini,alts,old,...i})=>i;return{items:items.map(bare),gone:gone.map(bare),pair,done:over,sent:out?sent:from,made}};
+async function save(change){ // change: 이전 작업 목록을 고치는 함수. 지금 작업과 한꺼번에 바뀌어야 사진을 잃지 않는다
+  if(!opened)throw Error('저장소 없음');
+  const now=pack();
+  await work('readwrite',s=>{s.get('past').onsuccess=e=>{ // 다른 탭에서 바꿨을 수 있어 매번 새로 읽는다
+    past=e.target.result||[];if(change)s.put(past=change(past),'past');
+    const nos=new Set([now,...past].flatMap(w=>[...w.items,...w.gone]).map(i=>i.no));s.put(now,'now');
+    s.getAllKeys().onsuccess=e=>{for(const k of e.target.result)if(typeof k==='number'&&!nos.has(k))s.delete(k)}}});
+  $('olds').hidden=!past.length;$('olds').textContent=`이전 작업 ${past.length}개`;
 }
+const open=async l=>{const res=[];for(const i of l)try{const{f,small}=await work('readonly',s=>s.get(i.no)),im=await load(small),c=document.createElement('canvas');
+  c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);im.close();res.push({...i,f,small:c,mini:mini(c),old:true})}catch{}return res};
+const thumb=()=>new Promise(ok=>{const a=sheets[0]?.cv,c=document.createElement('canvas');if(!a)return ok(null);
+  const k=240/Math.max(a.width,a.height);c.width=a.width*k;c.height=a.height*k;c.getContext('2d').drawImage(a,0,0,c.width,c.height);c.toBlob(ok,'image/jpeg',.85)});
+async function shift(next){ // 지금 작업을 이전 작업에 넣고 next로 바꾼다. next가 없으면 빈 화면
+  const was=[items,gone,pair,made,over,from], w=(items.length||gone.length)&&{...pack(),made:made||Date.now(),opt:{...opt},pic:await thumb()};
+  const its=next?await open(next.items):[], left=next?await open(next.gone):[], lost=next?next.items.length-its.length:0;
+  if(lost&&!its.length){$('hint').textContent='사진을 열지 못했어요. 잠시 뒤에 다시 눌러 주세요.';return}
+  stale();[items,gone,pair,made,over,from]=next?[its,left,next.pair,next.made,next.done,next.sent]:[[],[],{},0,false,0];
+  try{await save(l=>[...(w?[w]:[]),...l.filter(p=>p.made!==next?.made)].slice(0,KEEP));$('hint').textContent=next?'이전 작업을 열었어요.'+(lost?` ${lost}장은 열지 못했어요.`:''):'하던 작업은 이전 작업에 담아 두었어요.'}
+  catch{if(!confirm('하던 작업을 담아 두지 못했어요. 그래도 비울까요?')){[items,gone,pair,made,over,from]=was;return}$('hint').textContent='사진은 이 폰 안에서만 처리돼요.'}
+  if(next){for(const k in next.opt)if(k!=='birth')opt[k]=next.opt[k];keep();menus()}
+}
+async function swap(next){
+  if(busy)return;lock(true);if(next){$('bar').hidden=false;$('go').disabled=true;$('msg').textContent='이전 작업 여는 중'}
+  try{await shift(next)}finally{lock(false)}
+  scrollTo(0,0);render(over,from);
+}
+function works(){
+  $('works').replaceChildren(...past.map(w=>{
+    const el=document.createElement('div'),d=new Date(w.made),y=d.getFullYear();el.className='work';
+    el.innerHTML=`<button class="open"><canvas></canvas><span>${y===n.getFullYear()?'':y+'년 '}${d.getMonth()+1}월 ${d.getDate()}일<br>사진 ${w.items.length}장${w.done?'':' · 덜 끝남'}</span></button><button class="drop" aria-label="이 작업 지우기">✕</button>`;
+    load(w.pic).then(im=>{const c=el.querySelector('canvas');c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);im.close()}).catch(()=>{});
+    el.querySelector('.open').onclick=()=>{$('shelf').close();swap(w)};
+    el.querySelector('.drop').onclick=async()=>{if(!confirm('이 작업을 지울까요? 갤러리에 저장한 사진은 그대로예요.'))return;await save(l=>l.filter(p=>p.made!==w.made));past.length?works():$('shelf').close()};
+    return el}));
+  $('room').textContent=`최근 ${KEEP}개까지 남아요`;
+  navigator.storage?.estimate?.().then(({usage:u})=>{$('room').textContent+=` · 폰 공간 ${u<1e9?Math.ceil(u/1e6)+'MB':(u/1e9).toFixed(1)+'GB'}`}).catch(()=>{});
+}
+$('olds').onclick=()=>{if(busy)return;works();$('shelf').showModal()};
+$('shut').onclick=()=>$('shelf').close();
+$('anew').onclick=()=>swap();
 async function reopen(){
   const now=await work('readonly',s=>s.get('now'));
   if(now?.items.length+now?.gone.length){
     lock(true);$('bar').hidden=false;$('go').disabled=true;$('msg').textContent='지난번 사진 여는 중';
-    const open=async l=>{const res=[];for(const i of l)try{const{f,small}=await work('readonly',s=>s.get(i.no)),im=await load(small),c=document.createElement('canvas');
-      c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);im.close();res.push({...i,f,small:c,mini:mini(c),old:true})}catch{}return res};
-    try{items=await open(now.items);gone=await open(now.gone);pair=now.pair}finally{lock(false)}
+    try{items=await open(now.items);gone=await open(now.gone);pair=now.pair;made=now.made||0}finally{lock(false)}
     const n=items.length, lost=now.items.length-n;
-    $('hint').textContent=(now.done&&!album()?`지난번에 만든 사진 ${n}장 (새로 고르면 빠져요)`:`지난번 사진 ${n}장을 불러왔어요.`)+(lost?` ${lost}장은 열지 못했어요.`:'');
+    $('hint').textContent=(now.done&&!album()?`지난번에 만든 사진 ${n}장이에요.`:`지난번 사진 ${n}장을 불러왔어요.`)+(lost?` ${lost}장은 열지 못했어요.`:'');
   }
   opened=true;await render(now?.done,now?.sent);
 }
 const again=async()=>{await compare();render()}; // 사진이나 날짜가 바뀌면 비슷한 사진도 다시 가린다
 $('fresh').onclick=()=>{if(busy)return;const old=items.filter(i=>i.old);
   if(old.length&&old.length<items.length){gone=[...gone,...old];items=items.filter(i=>!i.old);again();return}
-  if(!confirm('사진을 모두 비울까요? 넣은 글과 맞춘 위치도 지워져요. 갤러리의 원본 사진은 그대로예요.'))return;
-  items=[];gone=[];pair={};$('hint').textContent='사진은 이 폰 안에서만 처리돼요.';render()};
+  swap()};
 $('dup').onclick=()=>{if(busy)return;const bad=items.filter(i=>i.best===false);
   if(bad.length){gone=[...gone,...bad];items=items.filter(i=>i.best!==false)}else{items=[...items,...gone].sort((a,b)=>a.no-b.no);gone=[]}again()};
 const plan=s=>s.plans[s.v], sheetDate=s=>plan(s).its[0].date;
@@ -702,7 +748,9 @@ async function add(fs){
   if(!fs.length)return;
   await back;if(busy)return;
   if(!self.exifr){$('hint').textContent='날짜 읽는 기능을 불러오지 못했어요. 인터넷을 확인하고 새로고침해 주세요.';return}
-  lock(true);let bad=0,seen=0,full=false,rest=0;if(over&&!album()){rest=items.length;gone=items;items=[]}navigator.storage?.persist?.().catch(()=>{});const ready=engine();$('bar').hidden=false;$('go').disabled=true;
+  lock(true);$('go').disabled=true;let bad=0,seen=0,full=false,rest=0;if(over&&!album()){await shift();rest=!items.length}
+  let last=Math.max(0,...[...items,...gone].map(i=>i.no),...await work('readonly',s=>s.getAllKeys()).then(l=>l.filter(k=>typeof k==='number'),()=>[])); // 이전 작업의 사진과 번호가 겹치지 않게
+  navigator.storage?.persist?.().catch(()=>{});const ready=engine();$('bar').hidden=false;
   $('msg').textContent='얼굴 찾는 AI 준비 중 (처음만 조금 걸려요)';
   const det=await Promise.race([ready,new Promise(r=>setTimeout(r,20000))]);
   for(const[k,f]of fs.entries()){
@@ -710,13 +758,13 @@ async function add(fs){
     try{const im=await load(f),{width:w,height:h}=im,s=document.createElement('canvas'),r=Math.min(1,900/Math.max(w,h));
       s.width=w*r;s.height=h*r;const c=s.getContext('2d');c.imageSmoothingQuality='high';c.drawImage(im,0,0,s.width,s.height);im.close();
       let face=null;try{face=det&&findFace(det,s)}catch{}
-      const[date,t]=await shot(f),no=Math.max(0,...items.map(i=>i.no),...gone.map(i=>i.no))+1;items.push({f,small:s,w,h,date,t,face,no,blur:blurOf(s,face),mini:mini(s)});if(face)seen++;
+      const[date,t]=await shot(f),no=++last;items.push({f,small:s,w,h,date,t,face,no,blur:blurOf(s,face),mini:mini(s)});if(face)seen++;
       try{const small=await new Promise(r=>s.toBlob(r,'image/jpeg',.9));await work('readwrite',w=>w.put({f,small},no))}catch{full=true}
     }catch{bad++}
   }
   await compare();
   lock(false);$('hint').textContent=bad?`${bad}장은 열지 못했어요. JPG 사진으로 골라 주세요.`:det?`AI가 ${fs.length}장 중 ${seen}장에서 얼굴을 찾아 맞췄어요.`:'얼굴 찾는 AI를 켜지 못해 가운데로 맞췄어요. 사진 아래 단추로 고칠 수 있어요.';
-  if(rest)$('hint').textContent+=` 지난번 사진 ${rest}장은 빼 두었어요.`;
+  if(rest)$('hint').textContent+=' 지난 작업은 이전 작업에 담아 두었어요.';
   if(full)$('hint').textContent+=' 폰에 담아 두지 못한 사진이 있어, 화면을 닫으면 그 사진은 사라져요.';
   render();
 }
@@ -756,13 +804,13 @@ $('go').onclick=async()=>{
       }
     }
   }catch{$('msg').textContent=out?'멈췄어요. 다시 누르면 이어서 해요.':'사진을 만들지 못했어요. 장수를 줄여 다시 해 주세요.'}
-  if(out&&sent>=out.length)over=true;
+  if(out&&sent>=out.length){over=true;made=Date.now()}
   lock(false);bar();
 };
 $('birth').value=opt.birth;$('birth').max=today;$('birth').onchange=e=>{if(busy){e.target.value=opt.birth;return}opt.birth=e.target.value;keep();render()};
 function extras(){for(const b of $('extras').children){const k=b.dataset.k;b.setAttribute('aria-pressed',opt[k]);b.textContent=`${k==='fancy'?'예쁜 배치':'자동 스티커'} ${opt[k]?'켬':'끔'}`}}
-$('extras').onclick=e=>{const k=e.target.dataset.k;if(!k||busy)return;opt[k]=!opt[k];keep();extras();render()};extras();
-segs('styles',STYLES,'style');segs('places',PLACES,'place');segs('sizes',SIZES,'size');segs('papers',PAPERS,'paper');segs('splits',SPLITS,'split');render();
+$('extras').onclick=e=>{const k=e.target.dataset.k;if(!k||busy)return;opt[k]=!opt[k];keep();extras();render()};
+const menus=()=>{segs('styles',STYLES,'style');segs('places',PLACES,'place');segs('sizes',SIZES,'size');segs('papers',PAPERS,'paper');segs('splits',SPLITS,'split');extras()};menus();render();
 const back=reopen().catch(()=>{});
 if(location.protocol!=='file:'&&'serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 takeShared().catch(()=>{$('hint').textContent='공유한 사진을 받지 못했어요. 사진 고르기로 골라 주세요.'});
