@@ -41,7 +41,7 @@ figure .mix{position:static;width:100%;margin-top:4px;opacity:1}
 input[type=date],input[type=text],select{font:16px sans-serif;width:100%;height:44px;text-align:center;border:0;border-radius:10px;background:var(--card);color:var(--ink);padding:0 6px}
 #birthrow{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;margin:12px 0}
 dialog{border:0;border-radius:16px;padding:14px;width:min(94vw,560px);max-width:none;max-height:100dvh;background:var(--bg);color:var(--ink);text-align:center}
-dialog::backdrop{background:#000a}
+dialog::backdrop{background:#000a}dialog:focus{outline:0}
 #edit{touch-action:pan-y}
 #big{display:block;margin:auto;max-width:100%;max-height:max(45dvh,100dvh - 310px);touch-action:none;cursor:grab}
 #edit:has(#shapes[hidden]) #big{max-height:max(45dvh,100dvh - 260px)}
@@ -86,9 +86,9 @@ dialog::backdrop{background:#000a}
 <button id="olds" hidden></button>
 <div id="list"></div>
 </main>
-<div id="bar" hidden><p id="msg" role="status"></p><div><button id="go"></button><button class="go" id="anew" hidden>새로 시작하기</button></div></div>
-<dialog id="shelf" aria-label="이전 작업"><div id="works"></div><p id="room"></p><button class="go" id="shut">닫기</button></dialog>
-<dialog id="edit" aria-label="사진과 칸 맞추기"><canvas id="big"></canvas><p id="tip"></p>
+<div id="bar" hidden><p id="msg" role="status"></p><div><button id="send" hidden></button><button id="go"></button><button class="go" id="anew" hidden>새로 시작하기</button></div></div>
+<dialog id="shelf" autofocus aria-label="이전 작업"><div id="works"></div><p id="room"></p><button class="go" id="shut">닫기</button></dialog>
+<dialog id="edit" autofocus aria-label="사진과 칸 맞추기"><canvas id="big"></canvas><p id="tip"></p>
 <label id="zoomrow"><span id="zoomname"></span><input type="range" id="zoom" max="3" step="any"></label>
 <div class="row" id="shapes" role="group" aria-label="칸 모양"></div>
 <div class="row" id="grounds" role="group" aria-label="바탕색"></div>
@@ -426,8 +426,13 @@ function bar(){
   const old=items.filter(i=>i.old).length;$('fresh').hidden=over||!items.length&&!gone.length;$('fresh').textContent=old&&old<items.length?`지난번 사진 ${old}장 빼기`:'새로 시작하기';
   const bad=items.filter(i=>i.best===false).length;$('dup').hidden=!bad&&!gone.length;$('dup').textContent=bad?`비슷한 사진 ${bad}장 빼기`:`뺀 사진 ${gone.length}장 되돌리기`;
   if(!out){$('go').textContent=opt.split==='one'?`${items.length}장에 날짜 넣기`:`종이 ${sheets.length}장으로 만들기`;$('msg').textContent=from&&!over?`${from}번째까지 보냈어요. 이어서 보내면 돼요`:miss?album()?`날짜 없는 ${miss}장은 빠졌어요 (한 장씩에서 입력)`:`날짜를 못 찾은 사진 ${miss}장은 직접 골라 주세요`:opt.split==='pair'&&!sheets.length?'서로 다른 달에 찍은 사진이 필요해요':''}
-  else if(sent>=out.length){$('go').textContent='다시 저장하기';$('msg').textContent='다 됐어요'}
-  else $('go').textContent=canShare()?out.length===1?'사진 보내기':`${[...new Set([sent+1,Math.min(sent+10,out.length)])].join('~')}번째 사진 보내기`:`${out.length-sent}장 저장하기`;
+  else if(sent>=out.length){$('go').textContent='다시 저장하기';$('msg').textContent=!IOS&&!dl&&/Android/.test(navigator.userAgent)?"다 됐어요. 갤러리 '다운로드'에 있어요":'다 됐어요'}
+  else{
+    const part=out.length===1?'':`${[...new Set([sent+1,Math.min(sent+10,out.length)])].join('~')}번째 `;
+    $('go').textContent=IOS&&canShare()?part?`${part}사진 저장하기`:'사진 저장하기':`${out.length-sent}장 저장하기`;$('send').textContent=part+'보내기';
+    if(IOS&&canShare())$('msg').textContent="'이미지 저장'을 누르면 사진 앱에 담겨요";
+  }
+  $('send').hidden=!out||over||IOS||!canShare();
 }
 async function render(done=false,at=0){
   const my=++turn, live=()=>my===turn;
@@ -777,10 +782,12 @@ async function takeShared(){
   for(const k of await c.keys()){const x=await c.match(k);fs.push(new File([await x.blob()],decodeURIComponent(x.headers.get('x-name')||''),{type:x.headers.get('content-type')}))}
   await caches.delete('shared');add(fs);
 }
+// 아이폰은 내려받으면 사진 앱이 아니라 파일 앱에 들어가서 공유 창으로 저장한다. 안드로이드는 셀피 앱이 공유 창에 안 떠서 바로 내려받는다
+const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;
 const canShare=()=>{try{return !dl&&self===top&&navigator.canShare?.({files:[out[0]]})}catch{return false}};
-$('go').onclick=async()=>{
+const make=async share=>{
   if(busy)return;
-  lock(true);$('go').disabled=true;
+  lock(true);$('go').disabled=$('send').disabled=true;
   try{
     if(!out){
       const done=[],cv=document.createElement('canvas');
@@ -795,7 +802,7 @@ $('go').onclick=async()=>{
       out=done;sent=from<out.length?from:0;$('msg').textContent='완성됐어요';
     }else{
       if(sent>=out.length)sent=0;
-      if(canShare()){const part=out.slice(sent,sent+10);await navigator.share({files:part});sent+=part.length} // 크롬은 한 번에 10장까지
+      if(share&&canShare()){const part=out.slice(sent,sent+10);await navigator.share({files:part});sent+=part.length} // 크롬은 한 번에 10장까지
       else while(sent<out.length){
         const f=out[sent];$('msg').textContent=`저장 중 ${sent+1}/${out.length}`;
         if(dl)await dl.save({filename:f.name,data:f});
@@ -805,8 +812,9 @@ $('go').onclick=async()=>{
     }
   }catch{$('msg').textContent=out?'멈췄어요. 다시 누르면 이어서 해요.':'사진을 만들지 못했어요. 장수를 줄여 다시 해 주세요.'}
   if(out&&sent>=out.length){over=true;made=Date.now()}
-  lock(false);bar();
+  lock(false);$('send').disabled=false;bar();
 };
+$('go').onclick=()=>make(IOS);$('send').onclick=()=>make(true);
 $('birth').value=opt.birth;$('birth').max=today;$('birth').onchange=e=>{if(busy){e.target.value=opt.birth;return}opt.birth=e.target.value;keep();render()};
 function extras(){for(const b of $('extras').children){const k=b.dataset.k;b.setAttribute('aria-pressed',opt[k]);b.textContent=`${k==='fancy'?'예쁜 배치':'자동 스티커'} ${opt[k]?'켬':'끔'}`}}
 $('extras').onclick=e=>{const k=e.target.dataset.k;if(!k||busy)return;opt[k]=!opt[k];keep();extras();render()};
